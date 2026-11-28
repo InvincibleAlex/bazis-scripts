@@ -24,7 +24,7 @@ assert(!context.isPalPanel({material:'Metal test\rHDF article'}));
 assert(!context.isPalPanel({material:'SomethingHDF test'}));
 console.log('PASS: HDF extraction and shared supplier filter, unchanged unbanded dimensions');
 
-for(const material of ['MDF brut','HPL Compact Fundermax','Corian Glacier White']){
+for(const material of ['MDF brut','HPL Compact Fundermax','OSB Combiline melaminat','Corian Glacier White']){
  const candidate={...panel,Name:material,MaterialName:material+'\rCODE',Thickness:12};
  const sample={Model:{Name:'M',Count:1,Objects:[candidate]},TextureOrientation:{None:0,Horizontal:1,Vertical:2}};
  vm.createContext(sample);vm.runInContext(source.slice(start,end),sample);
@@ -34,3 +34,6 @@ const catalog=renderer.match(/export function uniqueCatalogLabels\(values\)\{[^\
 vm.runInContext(catalog,context);
 assert.equal(JSON.stringify(context.uniqueCatalogLabels(['A','A',null,'','B'])),JSON.stringify(['A','B']));
 console.log('PASS: MDF/HPL/Corian extraction and identical catalog-label deduplication');
+
+assert(!context.isPalPanel({material:'Metal test\rOSB article'}));
+assert(!context.isPalPanel({material:'SomethingOSB test'}));
