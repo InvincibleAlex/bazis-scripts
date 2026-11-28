@@ -13,7 +13,7 @@ const MAX_ROWS=999,MAX_PAL=10,MAX_ABS=10;
 function requireValue(ok,message){if(!ok)throw Error(message);}
 // Legacy helper name retained; all supported sheet-material families share it.
 export function uniqueCatalogLabels(values){return [...new Set(values.filter(v=>typeof v==='string'&&v))];}
-export function isPalPanel(p){return /\b(?:pal|blat|hdf|mdf|hpl|corian)\b/i.test(String(p.material||'').split('\r')[0]);}
+export function isPalPanel(p){return /\b(?:pal|blat|hdf|mdf|hpl|osb|corian)\b/i.test(String(p.material||'').split('\r')[0]);}
 export function transformPanel(p){
  const name=p.diagnostic_material?.desemnare_piesa;
  requireValue(typeof name==='string'&&name.length>0,`Piesa ${p.nume}: lipseste desemnarea`);
@@ -67,7 +67,7 @@ async function main(){
   requireValue(pal.filter(v=>v===row[1]).length===1,`Material lipsa in catalogul Cubis: ${row[1]}`);
   for(const sign of row.slice(6,10).filter(Boolean))requireValue(abs.filter(v=>v===sign).length===1,`Cant lipsa in catalogul Cubis: ${sign}`);
  }
- requireValue(rows.length>0,'Modelul nu contine panouri PAL, blat, HDF, MDF, HPL sau Corian');
+ requireValue(rows.length>0,'Modelul nu contine panouri PAL, blat, HDF, MDF, HPL, OSB sau Corian');
  // Material selectors follow first occurrence in the shared piece-code order.
  const firstSeen=new Map();rows.forEach(r=>{if(!firstSeen.has(r[1]))firstSeen.set(r[1],firstSeen.size);});
  const materials=[...firstSeen.keys()],bands=distinctBands(rows);
