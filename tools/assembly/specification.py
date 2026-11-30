@@ -372,11 +372,15 @@ def insert_specification(report, output, plan):
         merged = Path(folder)/'merged.pdf'
         with merged.open('wb') as stream: writer.write(stream)
         merged.replace(output)
+    apply_specification_pages(plan,count)
+    return count
+
+
+def apply_specification_pages(plan,count):
     contexts = {int(number)+(count if int(number)>1 else 0): value for number, value in plan.get('cartus_contexts', {}).items()}
     contexts.update({number: {'_specification': True} for number in range(2, count+2)})
     plan['cartus_contexts'] = contexts
     plan['module_page_ranges'] = {key: [start+(count if start>1 else 0), end+(count if end>1 else 0)] for key, (start, end) in plan.get('module_page_ranges', {}).items()}
-    return count
 
 
 def processing_report(report, plan):

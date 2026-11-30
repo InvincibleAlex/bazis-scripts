@@ -113,6 +113,12 @@ def milling_for(panel,lo):
         row={'tag':f'F{len(rows)+1:02}','name':cut.get('properties',{}).get('Name') or params.get('Name') or 'Frezare',
             'native_type':params.get('CutType'),'depth':params.get('Depth'),'width':params.get('Width'),'offset':params.get('Offset'),
             'trajectory':trajectory,'source_index':source_index,'verified_rectangle':False}
+        if (cut.get('_paic19_04_topology') in ('invalid','incomplete')
+                or (cut.get('trajectory') or {}).get('complete') is False
+                or (cut.get('section') or {}).get('complete') is False):
+            row['verification_note']='PAIC19-04: traiectoria sau profilul nu este confirmat integral'
+            rows.append(row)
+            continue
         # The section coordinates describe transverse offset and panel-local Z.
         # Restrict footprint dimensions to a straight path + rectangular profile.
         if len(trajectory)==1 and trajectory[0].get('type')=='line' and len(section)==4 and all(e.get('type')=='line' for e in section):
@@ -242,6 +248,81 @@ def write_dimensions(report,output,progress=None):
     return write_sheets(report,output,progress)
 
 
+def require_valid_panel_inventory(report):
+    def reject(reason):
+        raise ValueError(f'PAIC19-01: publicarea PDF a fost oprită. Inventar nativ nevalid: {reason}')
+    if not isinstance(report,dict):
+        reject('datele de intrare nu conțin un raport valid.')
+    inventory=report.get('_panel_inventory')
+    def uid_key(value):
+        if type(value) is int and 0 < value <= 2**53-1:
+            return str(value)
+        if isinstance(value,str):
+            value=value.strip()
+            if value and all('0'<=c<='9' for c in value):
+                return value.lstrip('0') or None
+        return None
+    if not isinstance(inventory,dict) or type(inventory.get('schema')) is not int or inventory['schema']!=1:
+        reject('rezultatul validării lipsește sau schema este necunoscută.')
+    rows=inventory.get('objects')
+    counts=inventory.get('counts')
+    issues=inventory.get('issues')
+    if not isinstance(rows,list) or not isinstance(counts,dict) or not isinstance(issues,list):
+        reject('structura rezultatului validării este incompletă.')
+    if inventory.get('complete') is not True or issues:
+        first=issues[0] if issues and isinstance(issues[0],dict) else {}
+        reject(f"{first.get('path','inventar')} | {first.get('reason','completitudinea nu este confirmată')}.")
+    statuses={'admitted':0,'excluded':0,'ambiguous':0}
+    paths={}
+    ids=set()
+    admitted=set()
+    for row in rows:
+        if not isinstance(row,dict):
+            reject('rând invalid în inventar.')
+        path,parent,status=row.get('path'),row.get('parent_path'),row.get('status')
+        if not isinstance(path,str) or path in paths or not isinstance(status,str) or status not in statuses:
+            reject('cale sau statut invalid ori duplicat în inventar.')
+        key=uid_key(row.get('uid'))
+        if path=='model':
+            if parent is not None or status!='excluded' or row.get('native_type')!='model':
+                reject('rădăcină invalidă.')
+        else:
+            if not isinstance(parent,str) or not path.startswith(parent+'/') or not path[len(parent)+1:].isascii() or not path[len(parent)+1:].isdigit():
+                reject(f'{path}: ierarhie invalidă.')
+            if key is None:
+                reject(f'{path}: UID absent sau nevalid.')
+        if key is not None:
+            if key in ids:
+                reject(f'{path}: UID duplicat.')
+            ids.add(key)
+        paths[path]=parent
+        statuses[status]+=1
+        if status=='admitted':
+            if row.get('native_type')!='panel' or row.get('protected_ancestor') is not None:
+                reject(f'{path}: tip sau proprietar incompatibil.')
+            admitted.add(key)
+    if 'model' not in paths or any(parent is not None and parent not in paths for parent in paths.values()):
+        reject('rădăcină sau proprietar lipsă.')
+    if statuses['ambiguous'] or any(type(counts.get(k)) is not int or counts[k]!=v for k,v in statuses.items()):
+        reject('inventarul conține ambiguități sau totaluri neconcordante.')
+    panels=report.get('panels')
+    if not isinstance(panels,list) or not panels:
+        reject('lista plăcilor constructive lipsește.')
+    serialized=set()
+    for panel in panels:
+        if not isinstance(panel,dict):
+            reject('placă serializată nevalidă.')
+        key=uid_key(panel.get('uid'))
+        if key is None or key in serialized:
+            reject('UID lipsă, nevalid sau duplicat în lista plăcilor.')
+        if not all(type(panel.get(k)) in (int,float) and 0<panel[k]<math.inf
+                   for k in ('width','height','thickness')):
+            reject(f'UID {key}: dimensiuni nevalide.')
+        serialized.add(key)
+    if admitted!=serialized:
+        reject('UID-urile admise diferă de lista plăcilor serializate.')
+
+
 def main():
     import sys
     sys.stdout.reconfigure(encoding='utf-8');sys.stderr.reconfigure(encoding='utf-8')
@@ -249,13 +330,39 @@ def main():
     parser.add_argument('--no-paic-json', action='store_true', help='Nu publica rapoartele PAIC lângă PDF.')
     parser.add_argument('--no-overwrite', action='store_true', help='Publica un PDF nou, fără a înlocui unul existent.')
     parser.add_argument('--performance',action='store_true')
+    parser.add_argument('--require-xml-receipt',action='store_true')
+    parser.add_argument('--publication-id')
     args=parser.parse_args()
+    from publication import Publication
+    transaction=Publication(args.input,args.output,args.publication_id)
+    try:
+        return render(args,transaction)
+    except Exception as error:
+        try:
+            transaction.fail(error)
+        except OSError as journal_error:
+            print('PAIC19-11: jurnalul erorii nu a putut fi salvat: '+str(journal_error),file=sys.stderr)
+        raise
+
+
+def render(args,transaction):
+    import sys
+    from publication import check
+    verdict=transaction.data
+    checks=verdict['checks']
     import export_performance as perf
     if args.performance:
         perf.start()
     bootstrap=perf_counter()-_PROCESS_START
     with perf.stage('citire_si_deserializare_JSON'):
-        source=json.loads(Path(args.input).read_text(encoding='utf-8-sig'));report=source.get('report',source)
+        raw=Path(args.input).read_bytes();source=json.loads(raw);report=source.get('report',source) if isinstance(source,dict) else source
+    try:
+        require_valid_panel_inventory(report)
+    except ValueError:
+        checks.append(check('PAIC19-01','integrity_error','Inventar nevalid',blocking=True))
+        transaction.decide()
+        raise
+    checks.append(check('PAIC19-01','confirmed','Inventar nativ verificat'))
     native_performance=report.pop('_export_performance',None)
     if not report.get('panels'):raise ValueError('Nu există plăci pentru cotare')
     output=Path(args.output)
@@ -263,22 +370,83 @@ def main():
     if diagnostic_path is not None and diagnostic_path.resolve() in (output.resolve(),Path(args.input).resolve()):
         raise ValueError('Calea raportului trebuie sa fie distincta de PDF si de fisierul de intrare')
     if output.suffix.lower()!='.pdf':raise ValueError('Destinația trebuie să fie PDF')
-    if args.no_overwrite and output.exists():
-        raise FileExistsError(f'PDF-ul există deja: {output}')
     progress=(lambda s:print(s,file=sys.stderr,flush=True)) if args.progress else None
     from export_assembly import clean_report,make_plan
     from holes import add_hole_edges
     from hierarchical import write_hierarchical
+    if args.require_xml_receipt and '_native_xml' not in report:
+        checks.append(check('PAIC19-02','integrity_error','Recipisa lipsește',blocking=True))
+        transaction.decide()
+        raise ValueError('PAIC19-02: recipisa și sursa XML sunt obligatorii.')
     if '_native_xml' in report:
-        from native_xml import review_geometry, verify_files
+        from native_xml import verify_files
+        from xml_reconciliation import validate_receipt
+        with perf.stage('validare_recipisa_XML'):
+            try:
+                receipt=validate_receipt(report,raw,args.input,args.output,verify_files)
+            except ValueError:
+                checks.append(check('PAIC19-02','integrity_error','Validarea recipisei a eșuat',blocking=True))
+                transaction.decide()
+                raise
+        verdict['source_context']={k:receipt[k] for k in ('run_id','scope','model','xml','model_sha256',
+            'xml_sha256','input_sha256','native_revision','manual_confirmation')}
+        checks.extend((check('PAIC19-02/receipt','confirmed','Recipisă verificată'),
+                       check('PAIC19-02/technology','incomplete','Echivalența tehnologică integrală nu este demonstrată'),
+                       check('PAIC19-02/revision','incomplete','Revizia nativă rămâne neconfirmată'),
+                       check('PAIC19-05','limitation','Semantica comercială este în afara validării curente')))
         native=report['_native_xml']
-        if not Path(report['model']).samefile(native['model']) or report.get('order') != native['order']:
-            raise ValueError('Identitatea modelului s-a schimbat după validarea sursei.')
-        if Path(args.output).resolve() != Path(native['destination']).resolve():
-            raise ValueError('Destinația PDF nu corespunde rulării validate.')
-        verify_files(native)
-        native['geometry_review']=review_geometry(report,native)
-        native.pop('geometry')
+        receipt_context={k:report[k] for k in ('model','order','_xml_scope','_xml_run_id')}
+        receipt_context['_native_xml']=dict(native)
+        native['plate_reconciliation']=receipt['reconciliation']
+        native['revision']='Confirmare explicită. Revizie nativă neconfirmată.'
+        native.pop('geometry',None)
+        from profile_cuts import reconcile_profile_cuts
+        reconcile_profile_cuts(report,native)
+    else:
+        checks.append(check('PAIC19-02','limitation','Rulare de laborator fără recipisă XML'))
+    from drilling_validation import validate as validate_drilling
+    report['_paic19_03']=drilling_check=validate_drilling(report)
+    checks.append(check('PAIC19-03','contradiction' if not drilling_check['can_render'] else
+        'incomplete' if drilling_check['counts'].get('representable_with_unverified_evidence') else 'confirmed',
+        'Bilanțul găuririlor',blocking=not drilling_check['can_render'],evidence=dict(drilling_check['counts'])))
+    if not drilling_check['can_render']:
+        transaction.decide()
+        first=next((p,op) for p in drilling_check['panels'] for op in p['operations'] if op['errors'])
+        panel,operation=first
+        # The JSON transfer is retained by the console on failure; keep the
+        # complete gate result alongside it even when optional JSON is off.
+        evidence=Path(str(args.input)+'.PAIC19-03-blocked.json')
+        evidence.write_text(json.dumps(drilling_check,ensure_ascii=False),encoding='utf8')
+        raise ValueError(f"PAIC19-03: {drilling_check['counts']['blocked']} operații invalide. "
+            f"UID {panel['uid']} | {operation['tag']} | {operation['errors']}. Bilanț: {evidence}")
+    if drilling_check['counts'].get('invalid',0):
+        evidence=Path(str(args.input)+'.PAIC19-03-surface-invalid.json')
+        evidence.write_text(json.dumps(drilling_check,ensure_ascii=False),encoding='utf8')
+        if progress:
+            progress(f'PAIC19-03: mesh de intrare invalid; detalii pe UID/Gxx în {evidence}.')
+    from contour_validation import validate as validate_contours
+    report['_paic19_04']=contour_check=validate_contours(report)
+    blockers=[entry for p in contour_check['panels'] for entry in p['blockers']]
+    checks.append(check('PAIC19-04/topology','contradiction' if any(
+        b['category']=='invalid_geometry' for b in blockers) else 'limitation' if blockers else
+        'incomplete' if contour_check['counts'].get('contour_incomplete') or
+        contour_check['counts'].get('operation_incomplete') or
+        any(p['cut_list_state']!='read' for p in contour_check['panels']) or
+        len(contour_check['panels'])!=len(report['panels']) else 'confirmed',
+        'Bilanțul contururilor și prelucrărilor',blocking=not contour_check['can_render'],
+        evidence=dict(contour_check['counts'])))
+    if not contour_check['can_render']:
+        transaction.decide()
+        panel=next(p for p in contour_check['panels'] if p['blocking'])
+        evidence=Path(str(args.input)+'.PAIC19-04-blocked.json')
+        evidence.write_text(json.dumps(contour_check,ensure_ascii=False),encoding='utf8')
+        cause=panel['blockers'][0]
+        raise ValueError(f"PAIC19-04: contur sau prelucrare fără geometrie reprezentabilă. "
+                         f"UID {panel['uid']} | {cause['geometry']} | operatia {cause['operation']} | "
+                         f"elementul {cause.get('path')} | {cause['reason']}. Bilant: {evidence}")
+    if output.exists():
+        raise FileExistsError(f'PDF-ul există deja: {output}')
+    verdict['phase']='rendering'
     report=clean_report(report)
     add_hole_edges(report)
     from titleblock import load_template
@@ -288,6 +456,7 @@ def main():
         from titleblock import load_manual_settings
         report['_cartus_manual']=load_manual_settings()
     plan=make_plan(report)
+    report['_paic19_11_milling']={}
     report['_paic03_findings']=[]
     report['_paic04_findings']=[]
     report['_paic05_findings']=[]
@@ -299,19 +468,42 @@ def main():
     from pypdf import PdfReader
     with tempfile.TemporaryDirectory(prefix='.cote-',dir=output.parent) as directory:
         staged=Path(directory)/'document.pdf' if args.no_overwrite else Path(directory)/output.name
-        pages=write_hierarchical(report,staged,plan,progress=progress,dimensions=True)
-        from specification import insert_specification
-        with perf.stage('inserare_tabele_si_reasamblare'):
-            pages+=insert_specification(report,staged,plan)
-        from model_views import insert_model_views
-        with perf.stage('inserare_vederi_si_reasamblare'):
-            pages+=insert_model_views(report,staged,plan)
-        from project_legend import insert_project_legend
-        with perf.stage('inserare_legenda_si_reasamblare'):
-            pages+=insert_project_legend(report,staged,plan)
         if template:
-            from titleblock import frame_pdf
-            frame_pdf(staged,template,report,plan.get('cartus_contexts',{}),cover_without_titleblock=True)
+            from specification import write_specification,apply_specification_pages
+            from model_views import write_model_views,apply_model_view_pages
+            from project_legend import write_project_legend,apply_legend_pages
+            from titleblock import frame_pages
+
+            def assemble(fragments):
+                spec=staged.with_name('tables.pdf')
+                views=staged.with_name('views.pdf')
+                legend=staged.with_name('legend.pdf')
+                with perf.stage('generare_fragment_tabele'):
+                    spec_count=write_specification(report,spec)
+                apply_specification_pages(plan,spec_count)
+                with perf.stage('generare_fragment_vederi'):
+                    write_model_views(report,views)
+                apply_model_view_pages(plan)
+                with perf.stage('generare_fragment_legenda'):
+                    legend_count=write_project_legend(report,legend)
+                apply_legend_pages(plan,legend_count)
+                with perf.stage('citire_fragmente_PDF'):
+                    body=[page for path in fragments for page in PdfReader(path).pages]
+                    pages=body[:1]+list(PdfReader(views).pages)+list(PdfReader(legend).pages)+list(PdfReader(spec).pages)+body[1:]
+                return frame_pages(pages,staged,template,report,plan.get('cartus_contexts',{}),cover_without_titleblock=True)
+
+            pages=write_hierarchical(report,staged,plan,progress=progress,dimensions=True,assemble=assemble)
+        else:
+            pages=write_hierarchical(report,staged,plan,progress=progress,dimensions=True)
+            from specification import insert_specification
+            with perf.stage('inserare_tabele_si_reasamblare'):
+                pages+=insert_specification(report,staged,plan)
+            from model_views import insert_model_views
+            with perf.stage('inserare_vederi_si_reasamblare'):
+                pages+=insert_model_views(report,staged,plan)
+            from project_legend import insert_project_legend
+            with perf.stage('inserare_legenda_si_reasamblare'):
+                pages+=insert_project_legend(report,staged,plan)
         result={'pages':pages,'panels':len(report['panels']),'holes':sum(len(p.get('holes',[])) for p in report['panels'])}
         with staged.open('rb') as stream:
             if pages<1 or len(PdfReader(stream).pages)!=pages:
@@ -322,25 +514,34 @@ def main():
                 diagnostic=Path(report_dir)/diagnostic_path.name
                 diagnostic.write_text(json.dumps({'report':report,'dimensions':result,'plan':plan},ensure_ascii=False),encoding='utf-8')
                 diagnostic.replace(diagnostic_path)
-        if '_native_xml' in report:
-            verify_files(native)
+        with perf.stage('verdict_prelucrari_PAIC19_11'):
+            from contour_validation import record_effects
+            record_effects(contour_check,report,measured_rows=report.pop('_paic19_11_milling'))
+            from collections import Counter
+            effects=Counter(op['effective_state'] for p in contour_check['panels'] for op in p['operations'])
+            checks.append(check('PAIC19-04/effects','incomplete' if effects.get('incomplete') else 'confirmed',
+                                'Efectele prelucrărilor înainte de publicare',evidence=dict(effects)))
+        checks.append(check('PDF/structure','confirmed','PDF temporar lizibil, număr de pagini verificat',
+                            evidence=dict(result)))
+        def verify_before_commit():
+            with perf.stage('revalidare_recipisa_XML_publicare'):
+                if '_native_xml' in report:
+                    validate_receipt(receipt_context,raw,args.input,args.output,verify_files,previous=receipt)
+                elif Path(args.input).read_bytes()!=raw:
+                    raise ValueError('PAIC19-11: transferul s-a schimbat înainte de publicare.')
         with perf.stage('publicare_PDF'):
-            if args.no_overwrite:
-                import os
-                try:
-                    if os.name=='nt':
-                        staged.rename(output)
-                    else:
-                        os.link(staged,output)
-                except FileExistsError as exc:
-                    raise FileExistsError(f'PDF-ul a apărut între timp. Alegeți o altă destinație: {output}') from exc
-            else:
-                staged.replace(output)
+            expected=('PAIC19-01','PAIC19-03','PAIC19-04/topology','PAIC19-04/effects','PDF/structure')
+            if args.require_xml_receipt:
+                expected+=('PAIC19-02/receipt','PAIC19-02/technology','PAIC19-02/revision','PAIC19-05')
+            transaction.commit(staged,dict(result),verify_before_commit,expected=expected)
+    report.pop('_prepared_profile_geometry',None)
     diagnostic_base=None
     if not args.no_paic_json:
         from diagnostic_reports import report_base, write_report
         try:
             diagnostic_base=report_base(output,report.get('model'))
+            write_report(diagnostic_base,'.PAIC19-03.json',drilling_check)
+            write_report(diagnostic_base,'.PAIC19-04.json',contour_check)
             write_report(diagnostic_base,'.cote.json',{'report':report,'dimensions':result,'plan':plan},indent=None)
         except (OSError,ValueError,TypeError) as error:
             print('Diagnostic: raportul nu a putut fi salvat: '+str(error),file=sys.stderr)
@@ -402,6 +603,7 @@ def main():
         result['performance']={'native':native_performance,'python':perf.stop(),
                                'python_bootstrap_seconds':round(bootstrap,6),
                                'renderer_seconds':round(perf_counter()-_PROCESS_START,6)}
-    print(json.dumps({'ok':True,'pdf':str(output),**result},ensure_ascii=False))
+    print(json.dumps({'ok':True,'pdf':str(output),'publication_id':verdict['attempt_id'],
+                      'technology':verdict['technology'],**result},ensure_ascii=False))
 
 if __name__=='__main__':main()

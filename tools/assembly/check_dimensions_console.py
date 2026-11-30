@@ -21,9 +21,16 @@ for mode in ('native_error','pdf_error','success','cancelled','deferred_output')
             Path(str(job)+'.cote.json').write_text('debug report')
             if mode in ('success','deferred_output'):output.write_bytes(b'%PDF-test')
             return type('Result',(),{'returncode':1 if mode=='pdf_error' else 0,
-                'stdout':json.dumps({'ok':True,'pdf':str(output),'panels':2,'holes':3,'pages':4})})()
+                'stdout':json.dumps({'ok':True,'pdf':str(output),'panels':2,'holes':3,'pages':4,
+                                     'publication_id':args[args.index('--publication-id')+1]})})()
+        def recover(source, destination, attempt_id):
+            if mode not in ('success','deferred_output'):
+                return None
+            assert source.is_file() and destination == output and destination.is_file()
+            return {'delivery':'published','attempt_id':attempt_id,'technology':'validated',
+                    'result':{'panels':2,'holes':3,'pages':4}}
         out=io.StringIO();err=io.StringIO()
-        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),patch.object(assembly_console,'run_renderer',render):
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),patch.object(assembly_console,'run_renderer',render),patch.object(assembly_console,'recover',recover):
             result=assembly_console.run(job,source,None if mode=='deferred_output' else output,wait_seconds=1)
         assert result==(0 if mode in ('success','cancelled','deferred_output') else 1)
         assert ('TERMINAT' in out.getvalue())==(mode in ('success','deferred_output'))

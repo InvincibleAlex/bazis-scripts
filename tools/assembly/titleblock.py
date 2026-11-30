@@ -12,16 +12,19 @@ import re
 import unicodedata
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
+from reportlab.lib.boxstuff import aspectRatioFix
 from reportlab.pdfbase.pdfmetrics import stringWidth,registerFont,getRegisteredFontNames
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from pypdf import PdfReader,PdfWriter,Transformation
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, ArrayObject, FloatObject
 from assembly_fonts import register_body_font
 
 
 def load_template(explicit=None):
-    choices=[Path(explicit)] if explicit else [Path(os.environ.get('BAZIS_COTE_TEMPLATE',r'\\RG\Bazis\Scripts\Editor Cartus\Cartus_A4_Portret_cote.json')),
-        Path(__file__).with_name('cartus_cote.json')]
+    bundled=Path(__file__).with_name('cartus_cote.json')
+    configured=os.environ.get('BAZIS_COTE_TEMPLATE')
+    choices=[Path(explicit)] if explicit else ([Path(configured),bundled] if configured else [bundled])
     for path in choices:
         if path.is_file():
             template=json.loads(path.read_text(encoding='utf-8-sig'))
@@ -67,7 +70,7 @@ def bindings(report,panel=None,*,represented_panels=None):
 
 
 def load_manual_settings(template_path=None):
-    template=Path(template_path) if template_path else Path(os.environ.get('BAZIS_COTE_TEMPLATE',r'\\RG\Bazis\Scripts\Editor Cartus\Cartus_A4_Portret_cote.json'))
+    template=Path(template_path or os.environ.get('BAZIS_COTE_TEMPLATE') or Path(__file__).with_name('cartus_cote.json'))
     settings=Path(os.environ.get('BAZIS_COTE_PARAMETERS',str(template.with_name('Parametri_cote.json'))))
     if not settings.is_file():settings=Path(__file__).with_name('cartus_parametri.json')
     if not settings.is_file():return {}
@@ -155,7 +158,7 @@ def layout(template,values):
 
 
 @measured('desenare_cartus')
-def draw(c,template,model):
+def draw(c,template,model,*,logo=None):
     p=template['page'];b=template['block'];m=p['margins'];ph=p['height']*mm
     c.saveState();c.setStrokeColorRGB(0,0,0);c.setFillColorRGB(0,0,0);c.setLineWidth(b['stroke']*mm)
     c.rect(m['left']*mm,m['bottom']*mm,(p['width']-m['left']-m['right'])*mm,(p['height']-m['top']-m['bottom'])*mm,stroke=1,fill=0)
@@ -165,7 +168,10 @@ def draw(c,template,model):
             c.rect(x,y,w,h,stroke=1,fill=0);size=cell['font']*mm;line_height=size*1.25;lines=cell['lines'];caption=(len(lines)*line_height+2*b['padding']*mm) if lines else 0
             if cell.get('logo') and template.get('logo'):
                 with stage('logo_cartus_decodare_si_desenare'):
-                    raw=base64.b64decode(template['logo'].split(',',1)[1]);c.drawImage(ImageReader(BytesIO(raw)),x,y+caption,width=w,height=h-caption,preserveAspectRatio=True,anchor='c',mask='auto')
+                    if logo is None:
+                        c.drawImage(read_logo(template),x,y+caption,width=w,height=h-caption,preserveAspectRatio=True,anchor='c',mask='auto')
+                    else:
+                        logo(c,x,y+caption,w,h-caption)
             c.setFont(cell['font_name'],size)
             first=y+b['padding']*mm+len(lines)*line_height-size if cell.get('logo') else y+(h+len(lines)*line_height)/2-size
             for index,line in enumerate(lines):
@@ -188,25 +194,129 @@ def content_transform(width,height,bounds):
     return Transformation().scale(scale).translate(x,y)
 
 
+@measured('logo_cartus_pregatire')
+def read_logo(template):
+    return ImageReader(BytesIO(base64.b64decode(template['logo'].split(',',1)[1])))
+
+
+@measured('logo_cartus_resursa_comuna')
+def shared_logo(template,writer):
+    """Build one XObject and retain ReportLab's drawing name and exact placement."""
+    data=BytesIO()
+    resource=canvas.Canvas(data)
+    width,height=resource.drawImage(read_logo(template),0,0,mask='auto')
+    resource.save()
+    images=PdfReader(data).pages[0]['/Resources']['/XObject']
+    name,source=next(iter(images.items()))
+    reference=source.clone(writer)
+
+    def draw_logo(c,x,y,w,h):
+        x,y,w,h,_=aspectRatioFix(True,'c',x,y,w,h,width,height,False)
+        c.saveState()
+        c.translate(x,y)
+        c.scale(w,h)
+        c.addLiteral(f'{name} Do')
+        c.restoreState()
+
+    return name,reference,draw_logo
+
+
+@measured('optimizare_fluxuri_PDF')
+def compress_page_streams(writer):
+    for page in writer.pages:
+        contents = page.get_contents()
+        if contents is None:
+            continue
+        decoded = DecodedStreamObject()
+        decoded.set_data(contents.get_data())
+        page.replace_contents(decoded.flate_encode(6))
+
+
+@measured('optimizare_resurse_PDF')
+def compact_pdf_resources(writer):
+    writer.compress_identical_objects(remove_duplicates=True,remove_unreferenced=True)
+
+
+@measured('imbinare_vectoriala_cartus_PDF')
+def _attach_drawing(writer,result,page,transform):
+    if page.get('/Annots'):
+        result.merge_transformed_page(page,transform,over=False)
+        return
+    drawing=page.get_contents()
+    if drawing is None:
+        return
+    form=DecodedStreamObject()
+    form.update({
+        NameObject('/Type'):NameObject('/XObject'),
+        NameObject('/Subtype'):NameObject('/Form'),
+        NameObject('/BBox'):ArrayObject(FloatObject(v) for v in page.cropbox),
+        NameObject('/Resources'):page['/Resources'].clone(writer),
+    })
+    form.set_data(drawing.get_data())
+    resources=result['/Resources']
+    xobjects=resources.setdefault(NameObject('/XObject'),DictionaryObject()).get_object()
+    name=NameObject('/PAICDrawing')
+    while name in xobjects:
+        name=NameObject(name+'_')
+    xobjects[name]=writer._add_object(form.flate_encode(6))
+    matrix=BytesIO()
+    for value in transform.ctm:
+        FloatObject(value).write_to_stream(matrix)
+        matrix.write(b' ')
+    overlay=result.get_contents()
+    content=DecodedStreamObject()
+    content.set_data(b'q\n'+matrix.getvalue()+b'cm\n'+name.encode('ascii')+b' Do\nQ\n'+
+                     (overlay.get_data() if overlay is not None else b''))
+    result.replace_contents(content)
+
+
 @measured('aplicare_cartuse')
 def frame_pdf(path,template,report,contexts,*,cover_without_titleblock=False):
-    reader=PdfReader(path);writer=PdfWriter();count=len(reader.pages)
-    for number,page in enumerate(reader.pages,1):
+    reader=PdfReader(path)
+    temporary=path.with_suffix('.cartus.tmp.pdf')
+    frame_pages(reader.pages,temporary,template,report,contexts,cover_without_titleblock=cover_without_titleblock,preserve_flat_stream=True)
+    temporary.replace(path)
+
+
+@measured('cartus_si_asamblare_finala')
+def frame_pages(pages,path,template,report,contexts,*,cover_without_titleblock=False,preserve_flat_stream=False):
+    writer=PdfWriter();count=len(pages)
+    logo_resource=None
+    for number,page in enumerate(pages,1):
         values=bindings(report);values.update(contexts.get(number,{}));values['pagina']=f'{number} / {count}'
         model=layout(template,values)
         if number==1 and cover_without_titleblock:
             result=writer.add_blank_page(*model['page_size'])
         else:
-            buf=BytesIO();c=canvas.Canvas(buf,pagesize=model['page_size']);draw(c,template,model);c.save();buf.seek(0)
+            uses_logo=bool(template.get('logo')) and any(
+                cell.get('logo') for row in model['rows'] for cell in row
+            )
+            if uses_logo and logo_resource is None:
+                logo_resource=shared_logo(template,writer)
+            buf=BytesIO();c=canvas.Canvas(buf,pagesize=model['page_size'])
+            draw(c,template,model,logo=logo_resource[2] if uses_logo else None)
+            c.save();buf.seek(0)
             result=writer.add_page(PdfReader(buf).pages[0])
+            if uses_logo:
+                name,reference,_=logo_resource
+                resources=result['/Resources']
+                if '/XObject' not in resources:
+                    resources[NameObject('/XObject')]=DictionaryObject()
+                resources['/XObject'][name]=reference
         # Treat the existing sheet as one immutable composition. Only the
         # whole landscape sheet turns; the portrait cartouche stays upright.
         width,height=float(page.mediabox.width),float(page.mediabox.height)
         footer=BytesIO();mask=canvas.Canvas(footer,pagesize=(width,height))
         mask.setFillColorRGB(1,1,1);mask.rect(width-90,14,75,25,stroke=0,fill=1);mask.save();footer.seek(0)
-        page.merge_page(PdfReader(footer).pages[0])
+        with stage('imbinare_masca_subsol_PDF'):
+            page.merge_page(PdfReader(footer).pages[0])
         transform=Transformation() if contexts.get(number,{}).get('_specification') else content_transform(width,height,model['bounds'])
-        result.merge_transformed_page(page,transform,over=False)
-    temporary=path.with_suffix('.cartus.tmp.pdf')
-    with temporary.open('wb') as stream:writer.write(stream)
-    temporary.replace(path)
+        if preserve_flat_stream:
+            result.merge_transformed_page(page,transform,over=False)
+        else:
+            _attach_drawing(writer,result,page,transform)
+    compress_page_streams(writer)
+    compact_pdf_resources(writer)
+    with stage('scriere_finala_PDF'):
+        with path.open('wb') as stream:writer.write(stream)
+    return count

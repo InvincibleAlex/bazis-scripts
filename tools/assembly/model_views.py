@@ -89,7 +89,9 @@ def write_model_views(report, output,module_name=None,subject=None):
     panels=report.get('panels',[])
     hardware=[p for p in report.get('hardware',[])
               if not p.get('source_hidden') and not p.get('approximate_components')]
-    items=[p for p in panels+hardware
+    from export_assembly import profile_items
+    profiles=profile_items(report)
+    items=[p for p in panels+hardware+profiles
            if not p.get('hidden') and p.get('bounds',{}).get('min') and p.get('bounds',{}).get('max')]
     if not items: raise ValueError('Modelul nu conține geometrie pentru proiecții.')
     lo=[min(p['bounds']['min'][i] for p in items) for i in range(3)]
@@ -113,8 +115,8 @@ def write_model_views(report, output,module_name=None,subject=None):
     trace=report.get('_paic09_findings')
     subject=subject or {'id':'project','name':'Secțiuni model','level':'project'}
     hardware_ids={id(p) for p in hardware}
-    edges=[(id(p) in hardware_ids,edge) for p in items for edge in p.get('edges',[])]
-    if not edges: raise ValueError('Lipsesc muchiile native ale modelului pentru proiecții.')
+    edges=[(id(p) in hardware_ids,False,edge) for p in items if p not in profiles for edge in p.get('edges',[])]
+    if not edges and not profiles: raise ValueError('Lipsesc muchiile native ale modelului pentru proiecții.')
     from visibility import DepthMask
     faces=[face for p in report.get('panels',[]) if not p.get('hidden') for face in opaque_faces(p)]
     for (horizontal,vertical,x,y,title),(_,_,sx,sy,_) in zip(views,sample_views):
@@ -134,11 +136,24 @@ def write_model_views(report, output,module_name=None,subject=None):
         sample_h=(hi[vertical]-lo[vertical])*sample_scale
         mask=DepthMask((sx-2,sy-2,sample_w+4,sample_h+4),point,sample_scale,depth_function=lambda p:p[axis]*sign)
         for vertices,holes in faces:mask.polygon(vertices,holes)
+        surface_mask=profile_board_mask=None
+        profile_edges=[]
+        if profiles:
+            from profile_surfaces import ProfileMask
+            depth_function=lambda p:p[axis]*sign
+            surface_mask=ProfileMask(point,depth_function)
+            profile_board_mask=ProfileMask(point,depth_function)
+            for vertices,holes in faces:profile_board_mask.polygon(vertices,holes)
+            profile_edges=[(True,True,edge) for profile in profiles for edge in surface_mask.add_profile(profile)]
         seen=set();visible_panel_edges=[]
-        for is_hardware,(a,b) in edges:
+        for is_hardware,is_profile,(a,b) in edges+profile_edges:
             # Pixel-sized depth slack on board outlines must not reveal recessed fittings.
             mask.tolerance=.05 if is_hardware else .6/max(sample_scale,1e-9)+.05
-            for aa,bb in mask.segments(a,b):
+            edge_mask=profile_board_mask if is_profile else mask
+            segments=edge_mask.segments(a,b)
+            if surface_mask and surface_mask.faces:
+                segments=[piece for aa,bb in segments for piece in surface_mask.segments(aa,bb)]
+            for aa,bb in segments:
                 aa,bb=point(aa),point(bb)
                 key=tuple(sorted((tuple(round(v,3) for v in aa),tuple(round(v,3) for v in bb))))
                 if key in seen or key[0]==key[1]:continue
@@ -186,7 +201,11 @@ def insert_model_views(report,output,plan):
         merged=Path(folder)/'merged.pdf'
         with merged.open('wb') as stream:writer.write(stream)
         merged.replace(output)
+    apply_model_view_pages(plan)
+    return 1
+
+
+def apply_model_view_pages(plan):
     plan['cartus_contexts']={int(n)+(1 if int(n)>1 else 0):v for n,v in plan.get('cartus_contexts',{}).items()}
     plan['cartus_contexts'][2]={'_specification':True,'_orthographic_id':'project'}
     plan['module_page_ranges']={k:[a+(a>1),b+(b>1)] for k,(a,b) in plan.get('module_page_ranges',{}).items()}
-    return 1
