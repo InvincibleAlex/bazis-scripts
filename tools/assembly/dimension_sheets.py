@@ -649,6 +649,10 @@ def write_sheets(report,output,progress=None):
     for page,original in enumerate(panels,1):
         p=dict(original,label=original.get('label',page));lo,hi,contour,edges=geometry(p)
         holes=classified_holes(p,lo);cuts=milling_for(p,lo);loops=contour_data(p);bands=native_bands(p)
+        if cuts and '_paic19_11_milling' in report:
+            report['_paic19_11_milling'][p.get('uid')]=[{
+                k:cut[k] for k in ('source_index','no_effect','verified_rectangle','corners',
+                    'through','face','profile_depth','length','width') if k in cut} for cut in cuts]
         total_holes+=len(holes);total_cuts+=len(cuts)
         for cut in cuts:
             cut['section_detail']=cross_section(p,cut,loops)

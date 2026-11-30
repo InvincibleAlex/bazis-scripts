@@ -13,6 +13,8 @@ import sys
 import time
 import threading
 import re
+from uuid import uuid4
+from publication import Publication, check, journal_path, recover
 
 class LiveConsole:
     def __init__(self):
@@ -59,6 +61,41 @@ def run_renderer(args,console):
     child.stdout.close();child.stderr.close()
     return subprocess.CompletedProcess(args,code,output)
 
+def record_native_stop(job, source, output, status):
+    """Keep evidence of rejection before the renderer is ever started."""
+    selection=Path(str(job)+'.output')
+    if output is None and selection.is_file():
+        output=Path(selection.read_text(encoding='utf8'))
+    if output is None or journal_path(source).exists():
+        return
+    transaction=Publication(source,output)
+    if status=='cancelled':
+        transaction.cancel()
+        return
+    outcome=check('native/transfer','integrity_error','Lansatorul BAZIS a respins transferul',blocking=True)
+    if source.is_file():
+        from xml_reconciliation import fingerprint, receipt_path
+        raw=source.read_bytes()
+        try:
+            report=json.loads(raw)
+            inventory=report.get('_panel_inventory',{})
+            if inventory.get('complete') is False:
+                outcome=check('PAIC19-01','integrity_error','Inventarul nativ este incomplet',
+                              blocking=True,evidence=inventory.get('counts'))
+            else:
+                receipt=json.loads(receipt_path(source).read_bytes())
+                if (receipt.get('input_sha256')==fingerprint(raw) and receipt.get('eligible') is False
+                        and receipt['reconciliation'].get('eligible') is False):
+                    outcome=check('PAIC19-02','contradiction','Reconcilierea modelului cu XML a fost respinsă',
+                                  blocking=True,evidence={'blocked_groups':sum(
+                                      bool(g.get('blocking')) for g in receipt['reconciliation']['groups'])})
+        except (OSError,ValueError,TypeError,AttributeError,KeyError):
+            pass
+    transaction.data['checks'].append(outcome)
+    transaction.decide()
+    transaction.fail(ValueError(outcome['reason']))
+
+
 def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
     log=Path(str(job)+'.log');state=Path(str(job)+'.state');diagnostic=Path(str(job)+'.cote.json');offset=0
     console=LiveConsole();success=False
@@ -79,26 +116,61 @@ def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
                     with log.open('r',encoding='utf-8') as stream:
                         stream.seek(offset);chunk=stream.read()
                     if chunk:console.write(chunk,end='')
-                if status=='cancelled':console.write('Export anulat.');return 0
-                if status!='ready':raise RuntimeError('Citirea modelului a esuat. Vezi mesajul BAZIS de mai sus.')
+                if status in ('cancelled','error'):
+                    try:
+                        record_native_stop(job,source,output,status)
+                    except OSError as error:
+                        console.write('PAIC19-11 | Jurnalul opririi native nu a putut fi salvat: '+str(error))
+                    if status=='cancelled':
+                        console.write('Export anulat.')
+                        return 0
+                    raise RuntimeError('Citirea modelului a esuat. Vezi mesajul BAZIS de mai sus.')
                 break
             if time.monotonic()>deadline:raise TimeoutError('BAZIS nu a finalizat citirea modelului in 30 de minute.')
             time.sleep(.25)
         console.write('\nGenerare PDF in proces separat...')
         if output is None:output=Path(Path(str(job)+'.output').read_text(encoding='utf-8'))
         render_start=time.perf_counter()
-        result=run_renderer([sys.executable,'-u',str(Path(__file__).with_name('export_dimensions.py')),
-            '--input',str(source),'--output',str(output),'--progress','--no-overwrite','--performance']+(['--no-paic-json'] if no_paic_json else []),console)
+        attempt_id=uuid4().hex
+        if journal_path(source).exists():
+            saved=recover(source,output)
+            receipt={}
+            recovered=True
+        else:
+            try:
+                result=run_renderer([sys.executable,'-u',str(Path(__file__).with_name('export_dimensions.py')),
+                    '--input',str(source),'--output',str(output),'--progress','--no-overwrite','--performance',
+                    '--require-xml-receipt','--publication-id',attempt_id]+(['--no-paic-json'] if no_paic_json else []),console)
+            except OSError:
+                result=None
+            try:
+                receipt=json.loads(result.stdout) if result is not None and result.returncode==0 else {}
+            except ValueError:
+                receipt={}
+            recovered=not receipt
+            if not recovered:
+                if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('pdf')!=str(output):
+                    raise RuntimeError('PDF neconfirmat de renderer.')
+                if any(type(receipt.get(k)) is not int or receipt[k]<n for k,n in (('panels',1),('holes',0),('pages',1))):
+                    raise RuntimeError('Confirmarea rendererului contine valori invalide.')
+                if not output.is_file() or not output.stat().st_size:
+                    raise RuntimeError('Fisierul PDF lipseste sau este gol.')
+            saved=recover(source,output,attempt_id)
+            if recovered and saved is None and (result is None or result.returncode):
+                detail='transport întrerupt' if result is None else f'cod {result.returncode}'
+                raise RuntimeError(f'Generatorul PDF a esuat ({detail}). Vezi eroarea de mai sus.')
         render_elapsed=time.perf_counter()-render_start
-        if result.returncode:raise RuntimeError('Generatorul PDF a esuat (cod %s). Vezi eroarea de mai sus.'%result.returncode)
-        receipt=json.loads(result.stdout)
-        if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('pdf')!=str(output):
-            raise RuntimeError('PDF neconfirmat de renderer.')
-        panels,holes,pages=(receipt.get(key) for key in ('panels','holes','pages'))
-        if any(type(v) is not int or v<minimum for v,minimum in ((panels,1),(holes,0),(pages,1))):
-            raise RuntimeError('Confirmarea rendererului contine valori invalide.')
-        if not output.is_file() or not output.stat().st_size:
-            raise RuntimeError('Fisierul PDF lipseste sau este gol.')
+        if not saved or saved['delivery']!='published':
+            raise RuntimeError('PDF neconfirmat: '+(saved['delivery'] if saved else 'lipsește jurnalul obligatoriu'))
+        if not recovered and (receipt.get('publication_id')!=saved['attempt_id'] or
+                any(receipt[k]!=saved['result'][k] for k in ('panels','holes','pages'))):
+            raise RuntimeError('PDF neconfirmat: răspunsul diferă de jurnalul de publicare.')
+        panels,holes,pages=(saved['result'][k] for k in ('panels','holes','pages'))
+        if recovered:
+            console.write('PAIC19-11 | Publicarea a fost confirmată din jurnalul persistent.')
+        console.write('PAIC19-11 | Validare tehnologică: '+{
+            'validated':'confirmată','undetermined':'nedemonstrată integral','rejected':'respinsă'
+        }[saved['technology']])
         console.write('\nTERMINAT | %s placi | %s gauri | %s pagini'%(panels,holes,pages))
         success=True
         console.write('PDF: '+str(output)+'\nModelul BAZIS nu a fost modificat.')

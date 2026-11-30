@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from export_performance import measured, observe, start, stop
+from export_performance import measured, observe, stage, start, stop
 
 
 class SourceError(ValueError):
@@ -230,6 +230,11 @@ def prepare(context, selected=None, confirm=None, project_root=None):
     product = identify(tree, context)
     validated = clock()
     hardware, profiles, physical, unresolved, geometry = collect(product)
+    from profile_cuts import xml_profile_evidence, xml_material_articles
+    cut_evidence = xml_profile_evidence(product)
+    cut_articles = xml_material_articles(product)
+    from xml_reconciliation import plate_rows
+    plates = plate_rows(product)
     finish = clock()
     if file_identity(xml_info) != file_identity(xml.stat()):
         raise SourceError('Specificația XML s-a schimbat în timpul citirii.')
@@ -240,9 +245,13 @@ def prepare(context, selected=None, confirm=None, project_root=None):
         revision='Confirmare explicită a utilizatorului. Revizie nativă neconfirmată.',
         order=context['order'], version=tree.get('Версия'), destination=context.get('destination'),
         hardware=hardware, profiles=profiles, physical_profiles=physical, unresolved=unresolved, geometry=geometry,
+        profile_cut_xml=cut_evidence, profile_cut_material_articles=cut_articles,
         exceptions=exception_summary(hardware, unresolved), production_validated=False,
         seconds=dict(discovery=identified-start, parse=parsed-identified, identity=validated-parsed, aggregation=finish-validated))
-    if confirm is None or not confirm(manifest):
+    if 'receipt_path' in context and confirm is None:
+        manifest.update(receipt_path=context['receipt_path'],dirty=context.get('dirty'),
+            plate_rows=plates, revision='Revizie nativă neconfirmată. Confirmarea urmează reconcilierii.')
+    elif confirm is None or not confirm(manifest):
         raise SourceError('Revizia specificației nu a fost confirmată pentru această rulare.')
     verify_files(manifest)
     return manifest
@@ -251,38 +260,10 @@ def prepare(context, selected=None, confirm=None, project_root=None):
 def verify_files(manifest):
     if file_identity(Path(manifest['xml']).stat()) != manifest['xml_file_identity']:
         raise SourceError('Specificația XML s-a schimbat după validare. Reluați exportul.')
+    if file_hash(manifest['xml']) != manifest['xml_sha256']:
+        raise SourceError('Conținutul XML s-a schimbat după validare.')
     if file_hash(manifest['model']) != manifest['model_sha256']:
         raise SourceError('Modelul salvat s-a schimbat după validare. Reluați exportul.')
-
-def review_geometry(report, manifest):
-    # Compare only codes exposed by both sources. XML lengths can use a different
-    # finished/debiting convention, so numeric discrepancies remain diagnostic.
-    xml_rows = manifest['geometry']
-    panel_counts = Counter()
-    numeric_matches = 0
-    dimensional_differences = []
-    for panel in report.get('panels', []):
-        code = str(panel.get('designation') or '')
-        if not code:
-            continue
-        panel_counts[code] += 1
-        if panel.get('width') is None or panel.get('height') is None:
-            continue
-        native = sorted([float(panel['width']), float(panel['height'])])
-        dimensions = [sorted(map(float, pair)) for row in xml_rows.get(code, []) for pair in row['dimensions']]
-        if any(all(abs(a-b) <= 0.01 for a,b in zip(pair,native)) for pair in dimensions):
-            numeric_matches += 1
-        elif dimensions:
-            dimensional_differences.append(dict(code=code, panel_dimensions=native, xml_dimensions=dimensions))
-    if report.get('panels') and not panel_counts:
-        raise SourceError('Geometria extrasă nu oferă repere de placă pentru verificarea XML.')
-    absent = sorted(set(panel_counts)-set(xml_rows))
-    missing = [code for code in panel_counts if code in xml_rows and panel_counts[code]>sum(row['count'] for row in xml_rows[code])]
-    if absent or missing:
-        raise SourceError('Repere XML absente sau cu multiplicitate insuficientă: '+', '.join(absent+missing))
-    return dict(common_panel_instances=sum(panel_counts.values()), geometry_panel_instances=len(report.get('panels', [])),
-                dimension_matches_at_0_01_mm=numeric_matches, dimensional_differences=dimensional_differences,
-                revision_proven=False)
 
 @measured('apeluri_dialoguri_XML_total')
 def dialog(mode, text='', initial=''):
@@ -335,22 +316,58 @@ try {
     return proc.stdout.strip().lstrip('\ufeff')
 
 
+class ConfirmationCancelled(SourceError):
+    pass
+
+
+def confirm_revision(item):
+    return dialog('confirm',
+        f'Model: {item["model"]}\nXML: {item["xml"]}\nModificat: {item["xml_modified"]}\n\n'
+        'Verificările obligatorii sunt conforme. Unele caracteristici tehnologice pot rămâne neverificate. '
+        'BAZIS nu permite confirmarea automată a reviziei comune sau a modificărilor nesalvate. '
+        'Confirmi că XML-ul a fost generat din modelul curent, după ultimele modificări?')=='Yes'
+
+
+def finalize(input_path, path):
+    from export_dimensions import require_valid_panel_inventory
+    from xml_reconciliation import issue_receipt, receipt_path
+    if path.resolve() != receipt_path(input_path):
+        raise SourceError('Recipisa nu aparține fișierului de transfer.')
+    with stage('citire_transfer_reconciliere_XML'):
+        raw=input_path.read_bytes()
+        report=json.loads(raw)
+    require_valid_panel_inventory(report)
+    source=report['_native_xml']
+    prepared=json.loads(path.read_bytes())
+    prepared.pop('_performance',None)
+    if prepared!=source:
+        raise SourceError('Sursa XML din transfer diferă de sursa pregătită.')
+    receipt=issue_receipt(report,source,raw,input_path,confirm_revision,verify_files)
+    path.write_text(json.dumps(receipt,ensure_ascii=False),encoding='utf-8')
+    if not receipt['eligible']:
+        if receipt['manual_confirmation']=='refused':
+            raise ConfirmationCancelled(f'Confirmarea reviziei a fost anulată. Recipisă: {path}')
+        failures=[g for g in receipt['reconciliation']['groups'] if g['blocking']]
+        raise SourceError(f'PAIC19-02: {len(failures)} grupuri incompatibile sau cu capacitate invalidă. Recipisă: {path}')
+
+
 def main():
     start()
     import tempfile
     parser = argparse.ArgumentParser()
     parser.add_argument('context', type=Path)
     parser.add_argument('receipt', type=Path)
+    parser.add_argument('--finalize', action='store_true')
     args = parser.parse_args()
     try:
+        if args.finalize:
+            finalize(args.context,args.receipt)
+            print(json.dumps(stop()))
+            return
         context = json.loads(args.context.read_text(encoding='utf-8'))
-        def confirm(d):
-            return dialog('confirm',
-                f'Model: {d["model"]}\nXML: {d["xml"]}\nModificat: {d["xml_modified"]}\n\n'
-                'Revizia și eventualele modificări nesalvate nu pot fi confirmate nativ. '
-                'Confirmați că modelul este salvat și că XML-ul provine din versiunea sa actuală?')=='Yes'
+        context['receipt_path']=str(args.receipt.resolve())
         try:
-            result = prepare(context, confirm=confirm)
+            result = prepare(context)
         except SourceChoice as error:
             initial=Path(context['model']).resolve(strict=True).parent
             path=dialog('file',str(error),str(initial))
@@ -361,7 +378,7 @@ def main():
                 project=dialog('folder','Confirmați rădăcina comună a proiectului, fără proiectele învecinate.',str(initial))
                 if not project:
                     raise SourceError('Directorul proiectului nu a fost confirmat.')
-            result=prepare(context,selected=path,confirm=confirm,project_root=project)
+            result=prepare(context,selected=path,project_root=project)
         dest=Path(context['destination'])
         if not dest.is_absolute() or dest.suffix.lower()!='.pdf':
             raise SourceError('Indicați o destinație PDF absolută.')
@@ -372,16 +389,13 @@ def main():
                 pass
         result["_performance"]=stop()
         args.receipt.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
-    except (ValueError, OSError) as error:
+    except ConfirmationCancelled as error:
+        print(str(error),file=sys.stderr)
+        raise SystemExit(2) from None
+    except (ValueError, OSError, KeyError, TypeError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(1) from None
 
 
 if __name__ == '__main__':
     main()
-
-
-
-
-
-

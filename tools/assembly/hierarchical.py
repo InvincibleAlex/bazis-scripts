@@ -11,7 +11,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.colors import HexColor
 from pypdf import PdfReader,PdfWriter
-from export_assembly import W,H,box_edges,center,draw_scene,assign_hardware,hardware_scope,norm,write_pdf,choose_page
+from export_assembly import W,H,box_edges,center,draw_scene,assign_hardware,hardware_scope,norm,write_pdf,choose_page,profile_items
 
 def union(items):
     return {'min':[min(p['bounds']['min'][i] for p in items) for i in range(3)],'max':[max(p['bounds']['max'][i] for p in items) for i in range(3)]}
@@ -19,7 +19,7 @@ def union(items):
 def transform(items,fn):
     result=[]
     for p in items:
-        q=copy.deepcopy(p)
+        q=copy.deepcopy(p) if not p.get('surface') else {**p,'surface':dict(p['surface'],vertices=[fn(v) for v in p['surface']['vertices']])}
         q['edges']=[[fn(a),fn(b)] for a,b in p.get('edges') or box_edges(p)]
         for hole in q.get('holes',[]):
             if hole.get('position_global_mm'):hole['position_global_mm']=fn(hole['position_global_mm'])
@@ -142,18 +142,22 @@ def prepare(report,plan):
     plan['presentation_groups']=list(groups.values())
     return views,list(groups.values())
 
-def exploded_groups(module,panels,fittings,nodes):
+def exploded_groups(module,panels,fittings,nodes,profiles=()):
     buckets={};branches={}
     for p in panels:
         chain=p.get('ancestors',[])
         branch=chain[chain.index(module['id'])+1] if module['id'] in chain and chain.index(module['id'])+1<len(chain) else p['id']
         name=nodes.get(branch,{}).get('name',p['name'].split('\r')[0]);key=(branch,name);branches[p['id']]=key;buckets.setdefault(key,[]).append(p)
-    for p in fittings:
+    standalone=[]
+    for p in [*fittings,*profiles]:
         key=branches.get(p.get('host_panel_id'))
         if key is None:
             chain=p.get('ancestors',[]);branch=chain[chain.index(module['id'])+1] if module['id'] in chain and chain.index(module['id'])+1<len(chain) else p['id']
             key=(branch,nodes.get(branch,{}).get('name',p['name'].split('\r')[0]))
-        buckets.setdefault(key,[]).append(p)
+        if p.get('kind')=='profile_geometry' and key[0]==p['id']:
+            standalone.append(p)
+        else:
+            buckets.setdefault(key,[]).append(p)
     result=[];size=union(panels);width=size['max'][0]-size['min'][0]
     for (branch,name),items in buckets.items():
         n=norm(name)
@@ -162,7 +166,8 @@ def exploded_groups(module,panels,fittings,nodes):
         elif 'usa' in n or 'usi' in n:delta=[width+350,0,0]
         elif 'picior' in n or 'soclu' in n:delta=[0,-550,0]
         else:delta=[width+350,0,0]
-        moved=translated(items,delta);boards=[p for p in moved if p.get('kind')!='hardware'];by={p['id']:p for p in boards};display=list(boards)
+        moved=translated(items,delta);boards=[p for p in moved if p.get('kind') not in ('hardware','profile_geometry')];by={p['id']:p for p in boards};display=list(boards)
+        display.extend(p for p in moved if p.get('kind')=='profile_geometry')
         for fitting in [p for p in moved if p.get('kind')=='hardware']:
             host=by.get(fitting.get('host_panel_id'))
             if host:display.extend(axial_explode(host,[fitting]))
@@ -171,6 +176,7 @@ def exploded_groups(module,panels,fittings,nodes):
                 original=next(p for p in items if p['id']==fitting['id'])
                 display.extend(axial_explode({'bounds':size},[original]))
         result.append((name,display))
+    if standalone:result.append(('',standalone))
     return result
 
 def exploded_boards(panels,fittings=None):
@@ -203,12 +209,21 @@ def plate_view(p,fittings):
     if lower>upper:normal=transform(normal,lambda v:[v[0],-v[1],-v[2]])
     return transform(normal,lambda v:[v[0],v[2],-v[1]])
 
-def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimensions=False):
+def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimensions=False,assemble=None):
     register_body_font()
     views,groups=prepare(report,plan);nodes={p['id']:p for p in report['nodes']}
     selected=[m for m in plan['modules'] if sample_module is None or m['name']==sample_module]
     if not selected:raise ValueError('Corpul cerut nu există în model.')
     from module_repetitions import find_repetitions
+    profiles=profile_items(report)
+    profiles_by_module={m['id']:[] for m in plan['modules']}
+    standalone_profiles=[]
+    for profile in profiles:
+        owner=next((node for node in reversed(profile.get('ancestors',[]))
+                    if node in profiles_by_module),None)
+        (profiles_by_module[owner] if owner is not None else standalone_profiles).append(profile)
+    local_profiles={m['id']:in_frame(profiles_by_module[m['id']],m['view_frame'])
+                    for m in plan['modules'] if profiles_by_module[m['id']]}
     repetitions=find_repetitions(report,selected,views)
     plan['module_repetitions']=repetitions
     module_ranges={}
@@ -229,10 +244,11 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
         @measured('izometrii_si_explozii')
         def picture(title,group_items,subtitle='',*,precise_edges=False,page_size=None):
             items=[p for _,objects in group_items for p in objects];header(title,subtitle,items,page_size)
-            panels=[p for p in items if p.get('kind')!='hardware'];fittings=[p for p in items if p.get('kind')=='hardware']
-            point=draw_scene(c,panels,None,[0,0,0],(35,60,cw-70,ch-150),items,hardware=fittings,hide_hidden=True,precise_edges=precise_edges)
+            panels=[p for p in items if p.get('kind') not in ('hardware','profile_geometry')];fittings=[p for p in items if p.get('kind')=='hardware']
+            profiles_in_picture=[p for p in items if p.get('kind')=='profile_geometry']
+            point=draw_scene(c,panels,None,[0,0,0],(35,60,cw-70,ch-150),items,hardware=fittings,hide_hidden=True,precise_edges=precise_edges,profiles=profiles_in_picture)
             from callouts import draw_callouts
-            draw_callouts(c,[(name[:50],[p for p in objects if p.get('kind')!='hardware'] or objects) for name,objects in group_items if name],items,point,(35,60,cw-70,ch-150))
+            draw_callouts(c,[(name[:50],[p for p in objects if p.get('kind') not in ('hardware','profile_geometry')] or objects) for name,objects in group_items if name],items,point,(35,60,cw-70,ch-150))
             c.showPage()
         order=report.get('order') or {}
         fields=[str(order.get(key) or '').strip() for key in ('name','product_name','product_code')]
@@ -242,15 +258,17 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
             cover_hardware=[h for h in cover_hardware
                             if not h.get('hidden') and not h.get('source_hidden') and not h.get('approximate_components')]
         picture(furniture_name if dimensions else 'Ansamblu | Vedere izometrică',
-                [('',report['panels']+cover_hardware)],
+                [('',report['panels']+cover_hardware+profiles)],
                 f'Detaliere montaj: {sample_module}' if sample_module else '',precise_edges=dimensions)
         packed=[]
         for group in groups:
             members=group['modules'];raw=[p for m in members for pair in [module_items(report,m)] for collection in pair for p in collection]
+            raw.extend(p for module in members for p in profiles_by_module[module['id']])
             frame=members[0]['view_frame'];packed.append((group['name'],in_frame(raw,frame)))
+        if standalone_profiles:packed.append(('',standalone_profiles))
         picture('Ansamblu | Explozie pe tronsoane',pack(packed,900))
         for group in groups:
-            packed=[(m['name'],views[m['id']][0]+views[m['id']][1]) for m in group['modules']]
+            packed=[(m['name'],views[m['id']][0]+views[m['id']][1]+local_profiles.get(m['id'],[])) for m in group['modules']]
             picture(group['name']+' | Explozie pe corpuri',pack(packed,350))
         c.save();fragments.append(intro)
         assembled_pages=len(PdfReader(intro).pages)
@@ -280,6 +298,7 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
             preparation_file=Path(temp)/f"prep-{module['id']}.pdf";c=canvas.Canvas(str(preparation_file),pagesize=(W,H))
             panels,fittings=views[module['id']]
             original_panels,original_fittings=panels,fittings
+            module_profiles=local_profiles.get(module['id'],[])
             legacy_groups=None
             legacy_carcass=None
             if dimensions:
@@ -293,14 +312,15 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
                 plan.setdefault('paic09_2',[]).append(result)
                 if basis is not module['view_frame']:
                     panels,fittings=in_frame(raw_panels,basis),in_frame(raw_fittings,basis)
-                    legacy_groups=exploded_groups(module,original_panels,original_fittings,nodes)
+                    legacy_groups=exploded_groups(module,original_panels,original_fittings,nodes,module_profiles)
+                    module_profiles=in_frame(profiles_by_module[module['id']],basis)
                     old=[p for p in original_panels if p.get('parent')==module.get('structural_group_id')]
                     if old:
                         legacy_carcass=exploded_boards(old,original_fittings)
             changed=legacy_groups is not None
-            picture(module['name']+' | Complet',[('',panels+fittings)],precise_edges=dimensions,
+            picture(module['name']+' | Complet',[('',panels+fittings+module_profiles)],precise_edges=dimensions,
                     page_size=choose_page(original_panels+original_fittings) if changed else None)
-            picture(module['name']+' | Explozie pe subansambluri',exploded_groups(module,panels,fittings,nodes),
+            picture(module['name']+' | Explozie pe subansambluri',exploded_groups(module,panels,fittings,nodes,module_profiles),
                     page_size=choose_page([p for _,items in legacy_groups for p in items]) if changed else None)
             carcass=[p for p in panels if p.get('parent')==module.get('structural_group_id')]
             if carcass:
@@ -313,14 +333,14 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
                 module_views_file=Path(temp)/f"views-{module['id']}.pdf"
                 subject={'id':module['id'],'name':module['name'],'level':'module',
                          'uid':nodes.get(module['id'],{}).get('uid')}
-                write_model_views(dict(report,panels=panels,hardware=fittings,_cartus_corp=module['name']),
+                write_model_views(dict(report,panels=panels,hardware=fittings,profile_geometry=module_profiles,_cartus_corp=module['name']),
                                   module_views_file,module_name=module['name'],subject=subject)
                 fragments.append(module_views_file)
                 views_page=assembled_pages+len(PdfReader(preparation_file).pages)+1
                 plan['cartus_contexts'][views_page]={'corp':module['name'],'_specification':True,'_orthographic_id':module['id']}
                 # This body inventory shares the already resolved drawing frame.
                 # Keep the legacy view map for the global/grouped representations.
-                write_pdf(report,body,dict(plan,modules=[module]),
+                write_pdf(dict(report,profile_geometry=module_profiles),body,dict(plan,modules=[module]),
                           work_views={module['id']:(panels,fittings)},include_final=False,
                           progress=progress,inventory_only=True)
                 fragments.append(body)
@@ -368,8 +388,11 @@ def write_hierarchical(report,output,plan,sample_module=None,progress=None,dimen
         plan['module_page_ranges']={key:list(value) for key,value in module_ranges.items()}
         if not dimensions:
             final_file=Path(temp)/'final.pdf';c=canvas.Canvas(str(final_file),pagesize=(W,H))
-            picture('Ansamblu complet',[('',report['panels']+report.get('hardware',[]))]);c.save();fragments.append(final_file)
+            picture('Ansamblu complet',[('',report['panels']+report.get('hardware',[])+profiles)]);c.save();fragments.append(final_file)
         plan['preparation_codes']={str(k):v for k,v in seen_preparation.items()}
+        if assemble is not None:
+            plan['sample_module']=sample_module
+            return assemble(fragments)
         with stage('asamblare_fragmente_PDF'):
             writer=PdfWriter()
             for p in fragments:

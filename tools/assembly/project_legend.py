@@ -157,7 +157,11 @@ def insert_project_legend(report,output,plan):
         merged=Path(folder)/'merged.pdf'
         with merged.open('wb') as stream:writer.write(stream)
         merged.replace(output)
+    apply_legend_pages(plan,count)
+    return count
+
+
+def apply_legend_pages(plan,count):
     plan['cartus_contexts']={int(n)+(count if int(n)>2 else 0):v for n,v in plan.get('cartus_contexts',{}).items()}
     plan['cartus_contexts'].update({n:{'_specification':True} for n in range(3,3+count)})
     plan['module_page_ranges']={k:[a+(count if a>2 else 0),b+(count if b>2 else 0)] for k,(a,b) in plan.get('module_page_ranges',{}).items()}
-    return count

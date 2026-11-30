@@ -108,6 +108,9 @@ def review_openings(panel, loops):
                  operation=cut.get('index',ordinal),native_type=props.get('CutType'),
                  name=props.get('Name'),signed_depth_mm=depth,status='unresolved')
         findings.append(row)
+        if cut.get('_paic19_04_topology') in ('invalid','incomplete'):
+            row['reason']='PAIC19-04: topologia profilului sau traiectoriei nu este confirmată'
+            continue
         if not trajectory.get('complete') or not isinstance(depth,(float,int)) or not isfinite(depth):
             row['reason']='Traiectoria sau adâncimea nativă nu este confirmată'
             continue

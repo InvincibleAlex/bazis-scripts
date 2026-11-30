@@ -112,6 +112,9 @@ def prepare_bevels(panel,cuts,loops,report):
         item = dict(uid=panel.get('uid'),code=panel.get('designation'),plate=panel['label'],
                     module=report.get('_cartus_corp'),operation=source.get('index',cut['source_index']))
         report.get('_paic04_findings',[]).append(item)
+        if source.get('_paic19_04_topology') in ('invalid','incomplete'):
+            item.update(status='unresolved',reason='PAIC19-04: traiectorie sau profil incomplet')
+            continue
         try:
             detail = verify(panel,source,loops)
         except (ValueError,KeyError,TypeError,ArithmeticError) as error:

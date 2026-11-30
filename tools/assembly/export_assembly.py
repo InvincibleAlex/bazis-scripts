@@ -48,6 +48,40 @@ def box_edges(p):
     v=[[hi[0] if i&1 else lo[0],hi[1] if i&2 else lo[1],hi[2] if i&4 else lo[2]] for i in range(8)]
     return [[v[i],v[i^(1<<a)]] for i in range(8) for a in range(3) if not i&(1<<a)]
 
+@measured('pregatire_geometrie_profile')
+def profile_items(report):
+    # Bounds are for fitting and projection only. Missing native geometry is
+    # never replaced by bounding-box edges.
+    source=report.get('profile_geometry')
+    if not source:
+        return []
+    prepared=report.get('_prepared_profile_geometry')
+    if prepared is not None and prepared[0] is source:
+        return prepared[1]
+    items=[]
+    for profile in source:
+        edges=profile.get('edges')
+        if profile.get('hidden') or not edges:
+            continue
+        if 'bounds' in profile:
+            items.append(profile)
+            continue
+        points=[point for edge in edges for point in edge]
+        bounds={'min':[min(p[i] for p in points) for i in range(3)],
+                'max':[max(p[i] for p in points) for i in range(3)]}
+        item=dict(profile,bounds=bounds)
+        faces=item.pop('native_faces',[])
+        if faces:
+            from profile_surfaces import prepare_surface
+            item['surface']=prepare_surface(faces)
+            if item['surface'] is None:
+                issue=dict(uid=profile['uid'],reason='native_profile_mesh_not_closed')
+                issues=report.setdefault('profile_geometry_issues',[])
+                if issue not in issues:issues.append(issue)
+        items.append(item)
+    report['_prepared_profile_geometry']=(source,items)
+    return items
+
 def center(p):
     return [(a+b)/2 for a,b in zip(p['bounds']['min'],p['bounds']['max'])]
 
@@ -196,14 +230,15 @@ def display_steps(report,module):
     return result
 
 @measured('proiectie_si_desenare_scene')
-def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware=False,hide_hidden=False,color_hardware=False,label_all=False,*,precise_edges=False):
+def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware=False,hide_hidden=False,color_hardware=False,label_all=False,*,precise_edges=False,profiles=()):
     new_ids=set(new_id if isinstance(new_id,list) else [new_id])
     x,y,w,h=frame
+    drawable=parts+(hardware or [])+list(profiles)
     extrema=[]
     for p in all_parts:
         for edge in p.get('edges') or box_edges(p):
             extrema.extend(project(v) for v in edge)
-    for p in parts+(hardware or []):
+    for p in drawable:
         fresh=p['id'] in new_ids or (p.get('kind')=='hardware' and p.get('host_panel_id') in new_ids)
         if fresh and any(offset):
             for edge in p.get('edges') or box_edges(p):extrema.extend(project([v[i]+offset[i] for i in range(3)]) for v in edge)
@@ -218,6 +253,21 @@ def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware
         a,b=project([v[i]+d[i] for i in range(3)])
         return x+w/2+(a-(xmin+xmax)/2)*scale,y+h/2+(b-(ymin+ymax)/2)*scale
     mask=None
+    profile_board_mask=surface_mask=None
+    profile_edges={}
+    if profiles:
+        from visibility import VectorDepthMask
+        from profile_surfaces import ProfileMask
+        from model_views import opaque_faces
+        surface_mask=ProfileMask(pt)
+        profile_edges={p['id']:surface_mask.add_profile(p) for p in profiles}
+        if not precise_edges:
+            profile_board_mask=VectorDepthMask(pt)
+            for p in parts:
+                d=offset if p['id'] in new_ids else [0,0,0]
+                for face,holes in opaque_faces(p):
+                    def moved(loop):return [[v[i]+d[i] for i in range(3)] for v in loop]
+                    profile_board_mask.polygon(moved(face),[moved(hole) for hole in holes])
     if hide_hidden:
         from visibility import DepthMask,VectorDepthMask,board_faces
         mask=VectorDepthMask(pt) if precise_edges else DepthMask(frame,pt,scale)
@@ -230,13 +280,18 @@ def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware
                     mask.polygon(moved(face),[moved(hole) for hole in holes])
             else:
                 for face in board_faces(p,d):mask.polygon(face)
-    for p in sorted(parts+(hardware or []),key=lambda p:center(p)[2]):
+    for p in sorted(drawable,key=lambda p:center(p)[2]):
         fresh=p['id'] in new_ids or (p.get('kind')=='hardware' and p.get('host_panel_id') in new_ids);d=offset if fresh else [0,0,0]
         fitting=p.get('kind')=='hardware'
         c.setStrokeColor(HARDWARE if fitting and (fresh or color_hardware) else BLUE if fresh else HexColor('#737b82'));c.setLineWidth(.20 if fitting else .25)
-        for a,b in p.get('edges') or box_edges(p):
+        is_profile=p.get('kind')=='profile_geometry'
+        edge_mask=(profile_board_mask or mask) if is_profile else mask
+        edges=profile_edges[p['id']] if is_profile else (p.get('edges') or box_edges(p))
+        for a,b in edges:
             a=[a[i]+d[i] for i in range(3)];b=[b[i]+d[i] for i in range(3)]
-            for aa,bb in mask.segments(a,b) if mask else [(a,b)]:c.line(*pt(aa),*pt(bb))
+            for aa,bb in edge_mask.segments(a,b) if edge_mask else [(a,b)]:
+                visible=surface_mask.segments(aa,bb) if surface_mask and surface_mask.faces else [(aa,bb)]
+                for start,end in visible:c.line(*pt(start),*pt(end))
         if fitting and mark_hardware:
             a=pt(center(p));c.setFillColor(HARDWARE);c.setFont('Body',7);c.drawString(a[0]+3,a[1]+3,p.get('label',''))
     for p in [p for p in parts if p['id'] in new_ids]:
@@ -296,7 +351,8 @@ def write_pdf(report,output,plan,work_views=None,include_final=True,before_step=
                     batch.append(row);used+=row[2]
                 shown=[row[0] for row in batch];pending=pending[len(batch):]
                 figure=(30,65,table_x-50,H-155)
-                point=draw_scene(c,mp,None,[0,0,0],(figure[0]+35,figure[1],figure[2]-70,figure[3]),mp+mh,hardware=mh,color_hardware=True)
+                profiles=profile_items(report) if inventory_only else []
+                point=draw_scene(c,mp,None,[0,0,0],(figure[0]+35,figure[1],figure[2]-70,figure[3]),mp+mh+profiles,hardware=mh,color_hardware=True,profiles=profiles)
                 draw_numbered_labels(c,shown,point,figure)
                 draw_inventory_rows(c,batch,table_x,H-95,table_width,font_size=6 if inventory_only else 6.5)
                 c.showPage()
