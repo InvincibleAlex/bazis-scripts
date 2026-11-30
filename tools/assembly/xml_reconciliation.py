@@ -263,20 +263,23 @@ def issue_receipt(report, source, raw, input_path, confirm, verify):
         ensure_context(report, source, source['destination'], input_path)
         verify(source)
     result = reconcile(report, source)
+    generated = source.get('generated_in_run') is True
     receipt = dict(schema=1, run_id=source['run_id'], receipt_path=source['receipt_path'],
                    input_sha256=fingerprint(raw), model=source['model'], order=source['order'],
                    model_sha256=source['model_sha256'], scope=source['scope'],
                    xml=source['xml'], xml_sha256=source['xml_sha256'], destination=source['destination'],
                    reconciliation=result, dirty_state=source['dirty'],
-                   native_revision='unconfirmed', confirmation_required=True,
+                   native_revision='generated_in_run' if generated else 'unconfirmed',
+                   confirmation_required=not generated,
                    manual_confirmation='not_requested', eligible=False)
     if result['eligible']:
-        receipt['manual_confirmation']='accepted' if confirm(source) else 'refused'
+        if not generated:
+            receipt['manual_confirmation']='accepted' if confirm(source) else 'refused'
         with stage('validare_identitate_revizie_XML'):
             verify(source)
             if Path(input_path).read_bytes()!=raw:
                 raise ReconciliationError('Datele transferate s-au schimbat în timpul confirmării.')
-        receipt['eligible']=receipt['manual_confirmation']=='accepted'
+        receipt['eligible']=generated or receipt['manual_confirmation']=='accepted'
     return receipt
 
 
@@ -286,12 +289,14 @@ def validate_receipt(report, raw, input_path, output, verify, *, previous=None):
         path = receipt_path(input_path)
         receipt = json.loads(path.read_bytes())
         ensure_context(report, source, output, input_path)
+        generated = source.get('generated_in_run') is True
         fixed = ('run_id','receipt_path','model','order','model_sha256','scope','xml','xml_sha256','destination')
         if (type(receipt['schema']) is not int or receipt['schema']!=1
                 or any(receipt[key]!=source[key] for key in fixed)
                 or receipt['input_sha256']!=fingerprint(raw)
-                or receipt['eligible'] is not True or receipt['confirmation_required'] is not True
-                or receipt['native_revision']!='unconfirmed' or receipt['manual_confirmation']!='accepted'
+                or receipt['eligible'] is not True or receipt['confirmation_required'] is not (not generated)
+                or receipt['native_revision']!=('generated_in_run' if generated else 'unconfirmed')
+                or receipt['manual_confirmation']!=('not_requested' if generated else 'accepted')
                 or receipt['dirty_state'] is not source['dirty']):
             raise ReconciliationError('Recipisă XML incompatibilă, neeligibilă sau fără confirmare.')
         if previous is None:

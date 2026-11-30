@@ -390,15 +390,18 @@ def render(args,transaction):
                 raise
         verdict['source_context']={k:receipt[k] for k in ('run_id','scope','model','xml','model_sha256',
             'xml_sha256','input_sha256','native_revision','manual_confirmation')}
+        generated_xml = receipt['native_revision']=='generated_in_run'
         checks.extend((check('PAIC19-02/receipt','confirmed','Recipisă verificată'),
                        check('PAIC19-02/technology','incomplete','Echivalența tehnologică integrală nu este demonstrată'),
-                       check('PAIC19-02/revision','incomplete','Revizia nativă rămâne neconfirmată'),
+                       check('PAIC19-02/revision','confirmed' if generated_xml else 'incomplete',
+                             'XML generat în această rulare' if generated_xml else 'Revizia nativă rămâne neconfirmată'),
                        check('PAIC19-05','limitation','Semantica comercială este în afara validării curente')))
         native=report['_native_xml']
         receipt_context={k:report[k] for k in ('model','order','_xml_scope','_xml_run_id')}
         receipt_context['_native_xml']=dict(native)
         native['plate_reconciliation']=receipt['reconciliation']
-        native['revision']='Confirmare explicită. Revizie nativă neconfirmată.'
+        if not generated_xml:
+            native['revision']='Confirmare explicită. Revizie nativă neconfirmată.'
         native.pop('geometry',None)
         from profile_cuts import reconcile_profile_cuts
         reconcile_profile_cuts(report,native)

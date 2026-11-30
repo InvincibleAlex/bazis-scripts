@@ -48,7 +48,9 @@ def build(destination,runtime):
     source=Path(__file__).resolve().parents[1]/'assembly';helpers=destination/'tools'/'assembly';helpers.mkdir(parents=True,exist_ok=True)
     files=helper_files(source)
     for file in files:shutil.copy2(file,helpers/file.name)
-    manifest={'schema':1,'python':'runtime/python/python.exe','console':'tools/assembly/dimensions_console.py','renderer':'tools/assembly/export_dimensions.py','dependencies':versions,
+    xml_export=Path(__file__).resolve().parents[2]/'bridge'/'Export XML.js'
+    shutil.copy2(xml_export,destination/xml_export.name)
+    manifest={'schema':1,'xml_export':{'path':xml_export.name,'sha256':hashlib.sha256(xml_export.read_bytes()).hexdigest()},'python':'runtime/python/python.exe','console':'tools/assembly/dimensions_console.py','renderer':'tools/assembly/export_dimensions.py','dependencies':versions,
               'helpers':{file.name:hashlib.sha256(file.read_bytes()).hexdigest() for file in files}}
     (destination/'runtime.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
     (destination/'CITESTE.txt').write_text('Export Cote — Windows x64\nPastrati acest folder langa Export Cote.js. Poate fi copiat pe alt PC sau rulat de pe partajare.\nPython si bibliotecile sunt incluse. Nu necesita instalare Python, pip, MCP sau configurare per utilizator.\nNu stergeti runtime sau tools.\n',encoding='utf-8')

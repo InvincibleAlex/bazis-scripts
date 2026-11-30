@@ -207,19 +207,36 @@ def file_hash(path):
 def prepare(context, selected=None, confirm=None, project_root=None):
     clock = time.perf_counter
     start = clock()
-    model, root, delivery, xml = find_source(context.get('model',''), selected, project_root)
+    generated_hash = context.get('generated_xml_sha256')
+    if generated_hash is None:
+        model, root, delivery, xml = find_source(context.get('model',''), selected, project_root)
+    else:
+        model_path = Path(context['model'])
+        if not model_path.is_absolute() or model_path.suffix.lower() != '.b3d':
+            raise SourceError('Salvați modelul BAZIS în format .b3d.')
+        model = model_path.resolve(strict=True)
+        root = model.parent
+        destination = Path(context['destination'])
+        expected = destination.with_suffix('.xml')
+        xml = expected.resolve(strict=True)
+        if xml != destination.parent.resolve(strict=True) / expected.name:
+            raise SourceError('XML-ul generat trebuie să se afle lângă PDF.')
+        delivery = xml.parent
     identified = clock()
     if context.get('dirty') is True:
         raise SourceError('Salvați modificările din BAZIS și regenerați XML-ul.')
     model_info = model.stat()
     xml_info = xml.stat()
-    if xml_info.st_mtime_ns < model_info.st_mtime_ns:
+    if generated_hash is None and xml_info.st_mtime_ns < model_info.st_mtime_ns:
         raise SourceError('XML-ul este anterior modelului salvat. Regenerați specificația.')
     with xml.open('rb') as stream:
         opened = os.fstat(stream.fileno())
         if (opened.st_mtime_ns, opened.st_size) != (xml_info.st_mtime_ns, xml_info.st_size):
             raise SourceError('Specificația XML s-a schimbat înainte de citire.')
         raw = stream.read()
+    xml_hash = sha256(raw).hexdigest()
+    if generated_hash is not None and xml_hash != generated_hash:
+        raise SourceError('XML-ul diferă de fișierul creat în această rulare.')
     if b'<!DOCTYPE' in raw.upper().replace(b'\x00', b''):
         raise SourceError('Declarațiile DTD nu sunt acceptate în specificație.')
     try:
@@ -240,7 +257,7 @@ def prepare(context, selected=None, confirm=None, project_root=None):
         raise SourceError('Specificația XML s-a schimbat în timpul citirii.')
     manifest = dict(run_id=str(uuid.uuid4()), model=str(model), project=str(root), delivery=str(delivery),
         xml=str(xml), xml_modified=datetime.fromtimestamp(xml_info.st_mtime).astimezone().isoformat(),
-        xml_sha256=sha256(raw).hexdigest(), xml_file_identity=file_identity(xml_info), model_sha256=file_hash(model), scope=context['scope'],
+        xml_sha256=xml_hash, xml_file_identity=file_identity(xml_info), model_sha256=file_hash(model), scope=context['scope'],
         identity='Comandă, produs și articol compatibile. Structură de model integral.',
         revision='Confirmare explicită a utilizatorului. Revizie nativă neconfirmată.',
         order=context['order'], version=tree.get('Версия'), destination=context.get('destination'),
@@ -253,6 +270,8 @@ def prepare(context, selected=None, confirm=None, project_root=None):
             plate_rows=plates, revision='Revizie nativă neconfirmată. Confirmarea urmează reconcilierii.')
     elif confirm is None or not confirm(manifest):
         raise SourceError('Revizia specificației nu a fost confirmată pentru această rulare.')
+    if generated_hash is not None:
+        manifest.update(generated_in_run=True, revision='XML generat în această rulare.')
     verify_files(manifest)
     return manifest
 
