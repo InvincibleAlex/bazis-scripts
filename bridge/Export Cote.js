@@ -220,9 +220,9 @@
   if(environment.BAZIS_EXPORT_COTE_HOME)packageCandidates.push(environment.BAZIS_EXPORT_COTE_HOME);
   if(typeof __dirname!=='undefined')packageCandidates.push(path.join(__dirname,'Export Cote'));
   var packageRoot=null,missing=[];
-  var required=['runtime/python/python.exe','runtime/python/python312.zip','runtime/python/python312.dll','runtime/python/python312._pth','runtime/python/vcruntime140.dll','runtime/python/vcruntime140_1.dll','tools/assembly/export_dimensions.py','tools/assembly/export_performance.py','tools/assembly/diagnostic_reports.py','tools/assembly/dimensions_console.py','tools/assembly/dimension_sheets.py','tools/assembly/dimension_page_layout.py','tools/assembly/dimension_sections.py','tools/assembly/dimension_annotations.py','tools/assembly/assembly_fonts.py','tools/assembly/hierarchical.py','tools/assembly/export_assembly.py','tools/assembly/visibility.py','tools/assembly/holes.py','tools/assembly/drilling_validation.py','tools/assembly/contour_validation.py','tools/assembly/hardware_labels.py','tools/assembly/inventory_layout.py','tools/assembly/module_repetitions.py','tools/assembly/callouts.py','tools/assembly/assembly_console.py','tools/assembly/model_views.py','tools/assembly/preparation_annotations.py','tools/assembly/project_legend.py','tools/assembly/specification.py','tools/assembly/native_xml.py','tools/assembly/profile_cuts.py','tools/assembly/profile_surfaces.py','tools/assembly/xml_reconciliation.py','tools/assembly/titleblock.py','tools/assembly/panel_validation.py','tools/assembly/technological_openings.py','tools/assembly/bevel_sections.py','runtime/python/Lib/site-packages/reportlab/__init__.py','runtime/python/Lib/site-packages/pypdf/__init__.py','runtime/python/Lib/site-packages/numpy/__init__.py','runtime/python/Lib/site-packages/PIL/__init__.py'];
+  var required=['Export XML.js','runtime/python/python.exe','runtime/python/python312.zip','runtime/python/python312.dll','runtime/python/python312._pth','runtime/python/vcruntime140.dll','runtime/python/vcruntime140_1.dll','tools/assembly/export_dimensions.py','tools/assembly/export_performance.py','tools/assembly/diagnostic_reports.py','tools/assembly/dimensions_console.py','tools/assembly/dimension_sheets.py','tools/assembly/dimension_page_layout.py','tools/assembly/dimension_sections.py','tools/assembly/dimension_annotations.py','tools/assembly/assembly_fonts.py','tools/assembly/hierarchical.py','tools/assembly/export_assembly.py','tools/assembly/visibility.py','tools/assembly/holes.py','tools/assembly/drilling_validation.py','tools/assembly/contour_validation.py','tools/assembly/hardware_labels.py','tools/assembly/inventory_layout.py','tools/assembly/module_repetitions.py','tools/assembly/callouts.py','tools/assembly/assembly_console.py','tools/assembly/model_views.py','tools/assembly/preparation_annotations.py','tools/assembly/project_legend.py','tools/assembly/specification.py','tools/assembly/native_xml.py','tools/assembly/profile_cuts.py','tools/assembly/profile_surfaces.py','tools/assembly/xml_reconciliation.py','tools/assembly/titleblock.py','tools/assembly/panel_validation.py','tools/assembly/technological_openings.py','tools/assembly/bevel_sections.py','runtime/python/Lib/site-packages/reportlab/__init__.py','runtime/python/Lib/site-packages/pypdf/__init__.py','runtime/python/Lib/site-packages/numpy/__init__.py','runtime/python/Lib/site-packages/PIL/__init__.py'];
   for(var pc=0;pc<packageCandidates.length;pc++){
-   var candidate=packageCandidates[pc],absent=required.filter(function(file){return !fs.existsSync(path.join(candidate,file));});
+   var candidate=path.resolve(packageCandidates[pc]),absent=required.filter(function(file){return !fs.existsSync(path.join(candidate,file));});
    if(!absent.length){packageRoot=candidate;break;}
    missing.push(candidate+': '+absent.join(', '));
   }
@@ -252,7 +252,7 @@
    fs.readdirSync(directory).forEach(function(entry){
     var name=entry.toLowerCase();
     if(name.slice(0,prefix.length)!==prefix)return;
-    var suffix=/^([0-9]+)\.pdf$/.exec(name.slice(prefix.length));
+    var suffix=/^([0-9]+)\.(?:pdf|xml)$/.exec(name.slice(prefix.length));
     if(!suffix)return;
     try{if(!fs.statSync(path.join(directory,entry)).isFile())return;}
     catch(e){if(e.code==='ENOENT')return;throw e;}
@@ -308,7 +308,7 @@
    }
    try{checkPdfPath(destination);}
    catch(e){suggested=selected;notice=e.message;continue;}
-   if(fs.existsSync(destination)){
+   if(fs.existsSync(destination)||fs.existsSync(destination.slice(0,-4)+'.xml')){
     suggested=selected===automatic?nextPdfName(directory):selected;
     notice='Fisierul exista deja. Alegeti un alt nume.';
     continue;
@@ -319,11 +319,22 @@
   var xmlStart=Date.now();
   var contextFile=job+'.xml-context',receiptFile=job+'.xml-receipt';
   var selectionCount=get(Model,'SelectionCount');
-  fs.writeFileSync(contextFile,JSON.stringify({model:filename,order:order,scope:selectionCount===0?'whole_model':'selection_or_unknown',dirty:null,destination:destination}),'utf8');
+  if(Model!==modelAtStart||selectionCount!==0||!path.isAbsolute(filename)||!fs.existsSync(filename))
+   throw Error('Salvati modelul activ si goliti selectia inainte de export.');
+  var xmlPath=destination.slice(0,-4)+'.xml';
+  progress('Generare XML...');
+  var nativeExportStart=Date.now();
+  var xmlHash=require(path.join(packageRoot,'Export XML.js'))(Action,xmlPath);
+  record('generare_XML_nativ_ms',nativeExportStart);
+  if(Model!==modelAtStart||get(Model,'SelectionCount')!==selectionCount)
+   throw Error('Modelul sau selectia s-a schimbat in timpul exportului XML.');
+  fs.writeFileSync(contextFile,JSON.stringify({model:filename,order:order,scope:'whole_model',
+   dirty:null,destination:destination,generated_xml_sha256:xmlHash}),'utf8');
   var probe=cp.spawnSync(cfg.python,[path.join(assemblyRoot,'native_xml.py'),contextFile,receiptFile],{encoding:'utf8',windowsHide:true,timeout:600000});
   if(probe.error||probe.status!==0)throw Error((probe.stderr||'Validarea XML nu a fost finalizat\u0103.').trim());
   if(Model!==modelAtStart)throw Error('Modelul activ s-a schimbat \u00een timpul valid\u0103rii XML.');
   var nativeXml=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
+  progress('XML generat: '+nativeXml.xml);
   var xmlTiming=nativeXml._performance||{};
   delete nativeXml._performance;
   record('proces_XML_total_ms',xmlStart);
@@ -772,10 +783,10 @@
   var xmlReceipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
   var actualTransfer=require('crypto').createHash('sha256').update(fs.readFileSync(input)).digest('hex');
   if(xmlReceipt.schema!==1||xmlReceipt.eligible!==true||xmlReceipt.reconciliation.eligible!==true||
-     xmlReceipt.manual_confirmation!=='accepted'||xmlReceipt.scope!==nativeXml.scope||
+     (xmlReceipt.confirmation_required!==false||xmlReceipt.manual_confirmation!=='not_requested'||xmlReceipt.native_revision!=='generated_in_run')||xmlReceipt.scope!==nativeXml.scope||
      xmlReceipt.run_id!==nativeXml.run_id||xmlReceipt.xml_sha256!==nativeXml.xml_sha256||
      xmlReceipt.input_sha256!==actualTransfer)throw Error('Recipisa XML nu corespunde transferului.');
-  progress('XML reconciliat; revizie confirmata manual. Dovezile tehnologice incomplete sunt consemnate.');
+  progress('XML generat in aceasta rulare si reconciliat. Dovezile tehnologice incomplete sunt consemnate.');
 
   record('BAZIS_total_ms',scriptStart);
   try{

@@ -1,3 +1,4 @@
+import os
 """Visible export log and independent PDF worker; never accesses the BAZIS model."""
 import sys
 from pathlib import Path
@@ -19,6 +20,17 @@ from publication import Publication, check, journal_path, recover
 class LiveConsole:
     def __init__(self):
         self.enabled=sys.stdout.isatty();self.lock=threading.RLock();self.done=threading.Event();self.thread=None;self.percent=0
+        self.color=self.enabled
+        if self.enabled and os.name=='nt':
+            import ctypes
+            from ctypes import wintypes
+            kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+            kernel.GetStdHandle.restype=wintypes.HANDLE
+            kernel.GetConsoleMode.argtypes=(wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD))
+            kernel.SetConsoleMode.argtypes=(wintypes.HANDLE,wintypes.DWORD)
+            handle=kernel.GetStdHandle(-11)
+            mode=wintypes.DWORD()
+            self.color=bool(kernel.GetConsoleMode(handle,ctypes.byref(mode)) and kernel.SetConsoleMode(handle,mode.value|4))
     def update(self,message):
         stages={'Citire model:':5,'Feronerie ':10,'Placa ':10,'Citire terminata:':30,
             'Calcul nativ al gaurilor':35,'Calcul gauri terminat':45,'Pregatire date':50,
@@ -36,7 +48,12 @@ class LiveConsole:
     def write(self,message,end='\n',error=False):
         with self.lock:
             self.update(message)
-            self.clear();print(message,end=end,file=sys.stderr if error else sys.stdout,flush=True)
+            self.clear()
+            for line in message.splitlines(keepends=True) or ['']:
+                if self.color and not error and line.startswith('XML generat: '):
+                    line='\x1b[32m'+line.rstrip('\r\n')+'\x1b[0m'+line[len(line.rstrip('\r\n')):]
+                print(line,end='',file=sys.stderr if error else sys.stdout,flush=True)
+            print(end=end,file=sys.stderr if error else sys.stdout,flush=True)
     def start(self):
         if not self.enabled:return
         def animate():
@@ -94,6 +111,28 @@ def record_native_stop(job, source, output, status):
     transaction.data['checks'].append(outcome)
     transaction.decide()
     transaction.fail(ValueError(outcome['reason']))
+
+
+def cleanup_generated_xml(source, output, console):
+    """Delete only the XML created and validated by this completed run."""
+    try:
+        manifest=json.loads(source.read_bytes()).get('_native_xml',{})
+        if manifest.get('generated_in_run') is not True:
+            return
+        xml=output.parent.resolve() / output.with_suffix('.xml').name
+        from native_xml import file_hash, file_identity
+        if (Path(manifest['xml']) != xml or xml.is_symlink()
+                or file_identity(xml.stat()) != manifest['xml_file_identity']
+                or file_hash(xml) != manifest['xml_sha256']
+                or file_identity(xml.stat()) != manifest['xml_file_identity']):
+            console.write('XML pastrat: fisierul nu mai corespunde celui validat.')
+            return
+        xml.unlink()
+        console.write('XML temporar sters: '+str(xml))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        console.write('PDF salvat; XML-ul nu a putut fi sters: '+str(error))
 
 
 def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
@@ -192,6 +231,7 @@ def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
                 console.write('PAIC-13 | Raport performanță: '+str(target))
             except (OSError,ValueError,KeyError,TypeError) as error:
                 console.write('PAIC-13 | PDF salvat; raportul de performanță nu a fost publicat: '+str(error))
+        cleanup_generated_xml(source,output,console)
         return 0
     except Exception as error:
         console.write('\nEROARE: '+str(error),error=True)
