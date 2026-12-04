@@ -1,0 +1,56 @@
+{
+  "schema": "paic.wireframe.f01-decor/1",
+  "entries": [
+    {
+      "section": "hardware",
+      "code": "DL830",
+      "name": "Diblu lemn 8х30 mm",
+      "relative": "Texturi Feronerie/Diblu lemn 8x30.jpg",
+      "sha256": "5a0e39d42f2cf1e49fdb9712b36b9eb5f92c2f991deb876aa6cfd08e5e432711",
+      "evidence": "Mostră editorială generică pentru diblu de lemn Ø8 × 30 mm. Identitatea componentei și dimensiunile sunt consemnate în numele nativ și confirmate de gabaritul local. Asociere vizuală, fără echivalență comercială."
+    },
+    {
+      "code": "50144/1385",
+      "name": "Blat de bucătărie căntuit EGGER 26+, Stejar Casella Natur, H1385 ST40",
+      "relative": "Egger/H1385_ST40.jpg",
+      "sha256": "6804a7d7d24c5bf7c8fc1fd36fb8a2c70f0d6eb9295a7b1a6e5f1da7534e5da3",
+      "evidence": "Fișa locală articol 3986 leagă 50144/1385 de H1385 ST40. Fișierul este deja utilizat prin cale nativă de placa EGGER cu același decor și finisaj. Corespondență editorială F01.",
+      "manufacturer": "EGGER",
+      "decor": "H1385 ST40",
+      "source_url": "https://www.egger.com/en/furniture-interior-design/decors/H1385_40?country=GB"
+    },
+    {
+      "section": "hardware",
+      "code": "10085",
+      "name": "Șurub pentru PAL / Șurub cap îngropat ø 4 x 16",
+      "relative": "Texturi Feronerie/Surub cap Ingropat 4x16.jpg",
+      "sha256": "5849aa4350029e537835d2ca8f9c26484f7f463a050e69ebe137bb521f5ecdd2",
+      "evidence": "Șurub metalic cu cap îngropat și filet pentru PAL, 4 × 16 conform denumirii locale. Reprezentare vizuală generică; fără echivalență comercială."
+    },
+    {
+      "section": "hardware",
+      "code": "9073567",
+      "name": "Hettich Balama Sensys 110° cu Silent System integrat (Sensys 8645i), nichelat, aplicată, TH- tipar de găurire 52 x 5,5 mm, cu diblu expandabil (ø 10 x 11)",
+      "relative": "Texturi Feronerie/Hettich Balama Sensys 110 - Silent System integrat - Aplicata - Nichelat - 8645i.jpg",
+      "sha256": "717405bed667b3ce4fd8440fa041b836c124e97e23bfc3a45c1587d9f1d6ef0f",
+      "evidence": "Imagine de familie Sensys 8645i, aplicată, Silent System, nichelată. Imaginea nu certifică diblul expandabil sau accesoriile de montaj.",
+      "manufacturer": "Hettich"
+    },
+    {
+      "section": "hardware",
+      "code": "13958+9047861",
+      "name": "Rastex 15 nichelat + Tija Rastex Twister 30mm",
+      "relative": "Texturi Feronerie/rastex 15 nichelat + tija rastex twister 30mm 13958+9047861.jpg",
+      "sha256": "344ddac6392c7245744c34d0b5ecd8dbe8366c00c1a307c6d43d3dab7856eb93",
+      "evidence": "Denumirea și codul compus coincid integral. Decizia nu asociază produsul cu Minifix 101."
+    },
+    {
+      "section": "hardware",
+      "code": "9089613",
+      "name": "Pto_Pin_Strong_lg_9089613",
+      "relative": "Texturi Feronerie/Pin_Strong_lg_9089613.jpg",
+      "sha256": "f71249d37253f75b5ea133f3b9df0e2d5c9fce401e72e72bea40f92ccb5dcf45",
+      "evidence": "Resursă locală pentru codul mecanic 9089613 și varianta Strong lg. Nu se atribuie unui articol comercial fără cod."
+    }
+  ]
+}

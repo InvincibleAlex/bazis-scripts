@@ -1,0 +1,388 @@
+"""Vector preview renderer. Output staging is handled by the CLI."""
+from dataclasses import asdict
+from hashlib import sha256
+from io import BytesIO
+import os
+from pathlib import Path
+from struct import unpack
+from time import perf_counter
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont, TTFError
+from reportlab.pdfgen.canvas import Canvas
+from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
+from wf.layout import PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot
+from wf.projection import views, project
+from wf import editorial
+
+CAPTIONS={'front':'Vedere din față','top':'Vedere aeriană','left':'Vedere din stânga','right':'Vedere din dreapta'}
+IDENTITY={'01':'Specificație generală','02':'Materialitate','03':'Geometrie și încadrare'}
+
+
+def choose_font(settings, base):
+    face=settings.get('prototype') or {}
+    fontfile=face.get('file')
+    if fontfile:
+        p=Path(fontfile)
+        if not p.is_absolute():
+            p=base/p
+        pdfmetrics.registerFont(TTFont('WFPrototype',str(p)))
+        return 'WFPrototype'
+    return 'Helvetica'
+
+
+def native_fonts():
+    faces={'regular':'Avenir Next Regular','medium':'Avenir Next Medium',
+           'demi':'Avenir Next Demi','hardware_name':'Avenir Next Semi Condensed Regular',
+           'hardware_code':'Avenir Next Semi Condensed Medium'}
+    roots=[Path(p) for p in (os.getenv('PAIC_WF_FONT_DIR'),os.getenv('LOCALAPPDATA'),
+                            os.getenv('WINDIR')) if p]
+    roots=[folder for root in roots for folder in
+           (root,root/'Microsoft/Windows/Fonts',root/'Fonts') if folder.is_dir()]
+
+    def open_face(role, filename, expected):
+        filenames=(filename,filename.removesuffix('.ttf')+'.otf')
+        path=next((folder/item for item in filenames for folder in roots if (folder/item).is_file()),None)
+        if path is None:
+            raise ValueError(f'Font indisponibil pe stație: {filename}')
+        font=TTFont('WF_'+role,str(path))
+        face=font.face
+        name=face.name.decode('ascii')
+        if name.replace('-','').casefold() not in expected:
+            raise ValueError(f'Identitate tipografică neașteptată: {name}')
+        if any(not face.charToGlyph.get(ord(char)) for char in 'ĂÂÎȘȚăâîșțØ×°—'):
+            raise ValueError(f'Caractere tehnice absente în {name}')
+        flags=unpack('>H',face.get_table('OS/2')[8:10])[0]
+        if flags & 0x302:
+            raise ValueError(f'Încorporarea subsetului este restricționată pentru {name}')
+        pdfmetrics.registerFont(font)
+        return font.fontName,name
+
+    try:
+        selected={}
+        for role,label in faces.items():
+            name=label.replace(' ','').casefold()
+            expected={name}
+            if role=='regular' or role=='hardware_name':
+                expected.add(name.removesuffix('regular'))
+            selected[role]=open_face(role,label+'.ttf',expected)
+        return selected,None
+    except (ValueError,TTFError) as exc:
+        fallback=open_face('regular','AvenirNextCyr-Regular.ttf',{'avenirnextcyrregular'})
+        return dict.fromkeys(faces,fallback),str(exc)
+
+
+def inspect_viewport_picture(path):
+    report={}
+    try:
+        data=path.read_bytes()
+    except OSError as error:
+        return None,dict(status='unusable',category='read',message=f'F02: imagine inaccesibilă ({error}).')
+    report['sha256']=sha256(data).hexdigest()
+    try:
+        with Image.open(BytesIO(data)) as source:
+            report.update(format=source.format,source_pixels=list(source.size),mode=source.mode)
+            if source.format not in ('PNG','BMP','JPEG'):
+                return None,dict(report,status='unusable',category='format',
+                                 message='F02: format incompatibil. Folosește PNG, BMP sau JPEG.')
+            image=ImageOps.exif_transpose(source).convert('RGBA')
+    except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
+        return None,dict(report,status='unusable',category='format',
+                         message='F02: imaginea nu poate fi decodată integral.')
+    w,h=image.size
+    report['oriented_pixels']=[w,h]
+    if min(w,h)<2:
+        return None,dict(report,status='unusable',category='resolution',
+                         message=f'F02: dimensiuni inutilizabile ({w} × {h} px).')
+    corners=((0,0),(0,h-1),(w-1,0),(w-1,h-1))
+    transparent=all(image.getpixel(p)[3]==0 for p in corners)
+    alpha_bounds=image.getchannel('A').getbbox() if transparent else None
+    white=Image.new('RGBA',image.size,'white')
+    white.alpha_composite(image)
+    image=white.convert('RGB')
+    samples=[list(image.getpixel(p)) for p in corners]
+    background='transparent' if transparent else 'white' if all(c==[255,255,255] for c in samples) else 'other'
+    report.update(background=background,corner_rgb=samples)
+    if all(lo==hi for lo,hi in image.getextrema()):
+        return None,dict(report,status='unusable',category='content',message='F02: imagine uniformă, fără mobilier vizibil.')
+    crop=alpha_bounds or (0,0,w,h)
+    method='native_alpha' if alpha_bounds else 'preserve_full_capture'
+    if background=='other' and w>=4:
+        # Verify the recorded viewport gradient against both outer columns.
+        # Remove only empty exterior bands; preserve every pixel inside.
+        left=image.crop((0,0,1,h))
+        if any(lo!=hi for lo,hi in left.getextrema()) and all(
+                not ImageChops.difference(left,image.crop((x,0,x+1,h))).getbbox()
+                for x in (1,w-2,w-1)):
+            background_rows=left.resize((w,h),Image.Resampling.NEAREST)
+            useful=ImageChops.difference(image,background_rows).getbbox()
+            if useful and useful!=crop:
+                crop=useful
+                method='exact_symmetric_gradient_exterior_crop'
+    content=crop
+    if method!='preserve_full_capture':
+        x,y,u,v=content
+        margin=max(2,round(min(u-x,v-y)*.012))
+        crop=(max(0,x-margin),max(0,y-margin),min(w,u+margin),min(h,v+margin))
+    report.update(crop_pixels=list(crop),content_pixels=[content[0]-crop[0],content[1]-crop[1],
+                   content[2]-crop[0],content[3]-crop[1]],
+                   status='usable' if background!='other' else 'confirmation_required')
+    report['crop_method']=method
+    if background=='other':
+        report.update(category='background',
+                      message='F02: fundal nealb. Imaginea poate fi păstrată integral, cu acordul tău.')
+    prepared=image.crop(crop)
+    if method=='exact_symmetric_gradient_exterior_crop' and content!=crop:
+        padded=Image.new('RGB',prepared.size,'white')
+        padded.paste(image.crop(content),tuple(report['content_pixels'][:2]))
+        prepared=padded
+        report['white_background_scope']='verified_exterior_bands_only'
+    return prepared,report
+
+
+def load_viewport_picture(path, provenance):
+    image,report=inspect_viewport_picture(path)
+    provenance=provenance or {}
+    if provenance.get('sha256') and provenance['sha256']!=report.get('sha256'):
+        raise ValueError('F02: imaginea s-a schimbat după validarea capturii.')
+    if image is None or (report['status']=='confirmation_required' and
+                         provenance.get('background_accepted') is not True):
+        raise ValueError(report['message'])
+    stream=BytesIO()
+    image.save(stream,'PNG')
+    return stream.getvalue(),dict(provenance,**report,projection='visual_review_required',
+                                 scale='not_geometrically_verified')
+
+
+def render(path, source, objects, sheets, settings, base, debug=False, trace=None, articles=None,
+           f02=None, progress=None, native_picture=None):
+    if settings.get('native_fonts'):
+        faces,reason=native_fonts()
+        fonts={role:entry[0] for role,entry in faces.items()}
+        settings['effective_fonts']={role:entry[1] for role,entry in faces.items()}
+        if reason:
+            settings['native_font_limitation']=reason
+            if progress:
+                progress('Tipografie provizorie: Avenir Next Cyr Regular. '+reason)
+    else:
+        fonts=dict.fromkeys(('regular','medium','demi','hardware_name','hardware_code'),
+                            choose_font(settings,base))
+    font=fonts['regular']
+    c=Canvas(str(path), pagesize=(PAGE[0]*mm,PAGE[1]*mm), pageCompression=1,invariant=1,
+             initialFontName=font)
+    c.setTitle('Export Wireframe / Cadru')
+    text_scale=settings.get('size_scale',1.0)
+    if not isinstance(text_scale,(int,float)) or not 0.8<=text_scale<=1.2:
+        raise ValueError('Factor tipografic invalid')
+    report={}
+    cameras=views()
+    def py(top):
+        return (PAGE[1]-top)*mm
+    def measure(label,size):
+        # Single-line slots reserve font leading. Text widths are measured
+        # below, and the same face/size are used by the renderer.
+        return size*text_scale*1.3/mm
+    def text(label,box,offset=3.5,size=9,right=False,role='regular'):
+        size*=text_scale
+        label=str(label)
+        available=box.width*mm
+        face=fonts[role]
+        if pdfmetrics.stringWidth(label,face,size)>available:
+            raise ValueError(f'Text în afara casetei: {label}')
+        if not label:
+            return
+        c.setFillColorRGB(.24,.24,.24)
+        c.setFont(face,size)
+        (c.drawRightString if right else c.drawString)(
+            (box.x+box.width if right else box.x)*mm,py(box.top+offset),label)
+    def rule(box):
+        c.setStrokeGray(.5)
+        c.setLineWidth(.12*mm)
+        c.line(box.x*mm,py(box.top),(box.x+box.width)*mm,py(box.top))
+    reservations=settings.get('annotation_reservations_mm',{})
+    f01=settings.get('f01',{})
+    local=os.getenv('LOCALAPPDATA')
+    raster_cache=Path(local)/'PAIC/Wireframe/rasters-v1' if local and settings.get('native_fonts') else None
+    mode=f01.get('layout','editorial')
+    full_visuals=f01.get('full_visuals',False)
+    type_profile=f01.get('type_profile')
+    pages=settings.get('pages',{})
+    content_bottom=PAGE[1]-pages.get('bottom_mm',10)
+    iso_top=pages.get('f01_f02_top_mm',40)+12
+    catalogs=editorial.plan(articles,font,text_scale,f01.get('min_iso_mm',85),
+                            type_profile.get('minimum',5) if type_profile else f01.get('min_font_pt',7.8),
+                            f01.get('min_card_mm',21),mode,type_profile,full_visuals,
+                            hardware_fonts=fonts,section_span_mm=content_bottom-iso_top-9
+                            ) if articles is not None and '01' in sheets else None
+    for sheet in sheets:
+        if progress:
+            progress('Generarea planșei F'+sheet)
+        layout_start=perf_counter()
+        boxes=sheet_boxes(sheet,measure,pages)
+        if catalogs and sheet=='01':
+            used=editorial.section_height(catalogs[0][0],mode)
+            boxes['caption']=Box(10,content_bottom-used-7,190,5)
+            boxes['iso']=Box(10,iso_top,190,boxes['caption'].top-iso_top-2)
+            if boxes['iso'].height<f01.get('min_iso_mm',85):
+                raise editorial.CapacityError('D09: rezerva Pages nu permite izometria minimă F01.')
+            for section in editorial.SECTIONS:
+                boxes.pop(section)
+        info=boxes['identity']
+        rule(info)
+        text('Ansamblu Mobilier / '+IDENTITY[sheet],info,5,9,right=True,role='demi')
+        if sheet=='03':
+            text(source.get('label') or 'Model',Box(info.x,info.top,94,info.height),5,10)
+        if sheet=='01':
+            keys=('iso',)
+        elif sheet=='03':
+            keys=tuple(CAPTIONS)
+        else:
+            keys=('iso',) if f02 else ()
+            if not f02 and not native_picture:
+                text('Casetă pregătită — materialitate neimplementată',boxes['fill'],9)
+        started=perf_counter()
+        layout_seconds=started-layout_start
+        sheet_cameras=cameras
+        if sheet=='02' and f02 and f02[2].get('mode')=='native_geometry':
+            from math import radians, sin, cos
+            sy,cy=sin(radians(-20)),cos(radians(-20))
+            sx,cx=sin(radians(20)),cos(radians(20))
+            sheet_cameras=dict(cameras,iso=((cy,0,sy),(sx*sy,cx,-sx*cy)))
+        projected={key:project(f02[0] if sheet=='02' and f02 else objects,sheet_cameras[key],None if trace is None else
+                   lambda segment,category,refs,k=key:trace(sheet,k,segment,category,refs)) for key in keys}
+        projection_seconds=perf_counter()-started
+        layout_start=perf_counter()
+        if sheet=='03':
+            from wf.dimensioning import dimension_groups
+            from wf.f03 import annotate, plan, common_scale
+            groups=dimension_groups(objects)
+            dimension_plans={key:plan(objects,groups,cameras[key],key,physical_envelope=True)
+                             for key in keys}
+            reservations={key:dimension_plans[key]['reserve'] for key in keys}
+            boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
+        slots={}
+        for key in keys:
+            box=boxes['fill' if sheet=='02' else key]
+            # Reserve paper space for future chain and construction dimensions.
+            slots[key]=(annotation_slot(box,reservations.get(key,(13,4,11,10)))
+                        if sheet=='03' else box.inset(2))
+        scale=fit(slots,{key:value[0] for key,value in projected.items()}) if keys else None
+        if sheet=='03':
+            # Round the denominator upward so the printed scale is the one used.
+            scale=common_scale(scale)
+        if sheet=='01' and catalogs:
+            x0,y0,x1,y1=projected['iso'][0]
+            if max(x1-x0,y1-y0)*scale < f01.get('min_iso_draw_mm',50):
+                raise editorial.CapacityError('D09: izometria proiectată este sub dimensiunea lizibilă configurată.')
+        layout_seconds+=perf_counter()-layout_start
+        pdf_start=perf_counter()
+        draw={}
+        for key,(bounds,segments) in projected.items():
+            to_page=placement(slots[key],bounds,scale)
+            visible_only=sheet=='02' and f02 is not None
+            if visible_only:
+                from wf.materiality import texture_layer
+                slot=slots[key]
+                texture_layer(c,f02,sheet_cameras[key],to_page,
+                              (slot.x,slot.top,slot.x+slot.width,slot.top+slot.height),py)
+            for principal,gray,width in ((False,.60,.13),(True,0,.20)):
+                p=c.beginPath()
+                found=False
+                for (a,b),main in segments.items():
+                    if main==principal and (not visible_only or (a,b) in segments.visible):
+                        x,y=to_page(a)
+                        p.moveTo(x*mm,py(y))
+                        x,y=to_page(b)
+                        p.lineTo(x*mm,py(y))
+                        found=True
+                if found:
+                    c.setStrokeGray(gray)
+                    c.setLineWidth(width*mm)
+                    c.drawPath(p)
+            draw[key]={'scale_mm_per_mm':scale,'projected_bounds_mm':bounds,'segments':len(segments),
+                       'principal':sum(segments.values()),'secondary':len(segments)-sum(segments.values()),
+                       'visibility':segments.diagnostic,'slot':asdict(slots[key]),
+                       'paper_corners_mm':[to_page((bounds[0],bounds[3])),to_page((bounds[2],bounds[1]))]}
+            if sheet=='03':
+                region=boxes[key]
+                draw[key]['annotations']=annotate(c,dimension_plans[key],cameras[key],segments,to_page,
+                                                  region,font,py,label_font=fonts['medium'])
+                label=Box(region.x,region.top+region.height-2,region.width,2)
+                text(CAPTIONS[key],label,0,8,right=True,role='medium')
+                rule(region)
+        cells={}
+        if catalogs and sheet=='01':
+            batch,size,leading=catalogs
+            top=boxes['caption'].top+7
+            text('Vedere izometrică / Wireframe',boxes['caption'],4,8.5,right=True,role='medium')
+            cells=editorial.draw(batch[0],c,font,size,leading,articles,top,py,rule,text,mode,full_visuals,
+                                 hardware_fonts=fonts,raster_cache=raster_cache)
+        elif sheet=='01':
+            text('Vedere izometrică / Wireframe',boxes['caption'],4,8.5,right=True,role='medium')
+            for name,label,count in (('materials','MATERIALE',4),('edges','CANTURI',3),('hardware','FERONERIE',6)):
+                region=boxes[name]
+                rule(region)
+                text(label,region,5,9)
+                text('Centralizator rezervat — conținut neimplementat',region,11,7.5)
+                area=Box(region.x,region.top+12,region.width,region.height-12)
+                for i,cell in enumerate(columns(area,count,3),1):
+                    cells[f'{name}.{i}']=cell
+        elif sheet=='02':
+            text('Vedere izometrică / Materialitate' if native_picture else
+                 'Vedere izometrică / Materialitate' if f02 else 'Vedere izometrică / Texturat',
+                 boxes['caption'],4,8.5,right=True,role='medium')
+            if native_picture:
+                data,provenance=native_picture
+                slot=boxes['fill'].inset(2)
+                f01_bounds=report.get('01',{}).get('projections',{}).get('iso',{}).get('paper_corners_mm')
+                px,py0,px1,py1=provenance['content_pixels']
+                x0,y0,x1,y1=provenance['crop_pixels']
+                rw,rh=x1-x0,y1-y0
+                scale_limit=min(slot.width/rw,slot.height/rh)
+                if f01_bounds:
+                    scale_limit=min(scale_limit,
+                        abs(f01_bounds[1][0]-f01_bounds[0][0])/(px1-px),
+                        abs(f01_bounds[1][1]-f01_bounds[0][1])/(py1-py0))
+                width,height=rw*scale_limit,rh*scale_limit
+                image,w,h=editorial.raster_image(data,width,height,False,cache_dir=raster_cache)
+                left=max(slot.x,min(slot.x+slot.width-w,slot.x+slot.width/2-(px+px1)*w/(2*rw)))
+                top=max(slot.top,min(slot.top+slot.height-h,slot.top+slot.height/2-(py0+py1)*h/(2*rh)))
+                c.drawImage(image,left*mm,py(top+h),width=w*mm,height=h*mm)
+                pixels=image.getSize()
+                effective=[pixels[0]*25.4/w,pixels[1]*25.4/h]
+                draw['iso']=dict(provenance,printed_mm=[w,h],
+                    printed_content_mm=[(px1-px)*w/rw,(py1-py0)*h/rh],f01_envelope_used=bool(f01_bounds),
+                    effective_dpi=effective,encoded_pixels=list(pixels),
+                    framing_reference='F01 printed envelope' if f01_bounds else 'F02 available sheet area')
+                if progress and min(effective)<299:
+                    progress(f'F02: {min(effective):.0f} DPI efectivi. Ținta este 300 DPI.')
+        if debug:
+            c.setStrokeColorRGB(.08,.48,.71)
+            c.setLineWidth(.15*mm)
+            c.setDash(2,2)
+            for box in [*boxes.values(),*slots.values(),*cells.values()]:
+                c.rect(box.x*mm,py(box.top+box.height),box.width*mm,box.height*mm,fill=0)
+            c.setDash()
+        report[sheet]={'boxes':{k:asdict(v) for k,v in boxes.items()},
+                       'item_boxes':{k:asdict(v) for k,v in cells.items()},'projections':draw,
+                       'projection_seconds':projection_seconds,'layout_seconds':layout_seconds,
+                       'pdf_draw_seconds':perf_counter()-pdf_start}
+        if sheet=='01' and catalogs:
+            report[sheet]['editorial']={key:{'rows':len(rows),
+                'columns':max((len(cards) for _,cards in rows),default=0),
+                'height_mm':editorial.LAYOUTS[mode]['head']+sum(h for h,_ in rows),
+                'font_pt':catalogs[1],'sample_heights_mm':sorted({h for _,cards in rows for _,_,_,h in cards})}
+                for key,rows in catalogs[0][0].items()}
+        if sheet=='02' and f02:
+            report[sheet]['materiality']=f02[2]
+            report[sheet]['materiality']['timings']['vector_projection_visibility_s']=projection_seconds
+        c.showPage()
+    output_start=perf_counter()
+    if progress:
+        progress('Finalizarea documentului PDF')
+    try:
+        c.save()
+    except Exception as error:
+        raise RuntimeError(f'Finalizarea documentului PDF: {error}') from error
+    report[sheets[-1]]['pdf_save_seconds']=perf_counter()-output_start
+    return report

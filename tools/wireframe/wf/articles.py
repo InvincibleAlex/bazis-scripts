@@ -1,0 +1,488 @@
+"""Identity and visual evidence for F01, independent of the drawing inventory."""
+from hashlib import sha256
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from io import BytesIO
+import json
+from pathlib import Path
+import math
+import re
+import unicodedata
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+from wf.projection import views
+from wf.capture import dot
+
+SECTIONS={'materials':'MATERIALE','edges':'CANTURI','hardware':'FERONERIE'}
+
+
+def split_native(raw):
+    name, sep, code=str(raw or '').partition('\r')
+    return name.strip(), code.strip() if sep else ''
+
+
+def native_field(fields, key):
+    item=(fields or {}).get(key,{})
+    return item.get('value') if item.get('state')=='available' else None
+
+
+def native_color_sample(name, code, rows):
+    colors = []
+    for row in rows:
+        evidence = row.get('native_attributes') or {}
+        fields = (evidence.get('material') or {}).get('fields', {})
+        declared = native_field(fields, 'MaterialName')
+        if split_native(declared) != (name, code):
+            continue
+        if (row.get('texture') or any(row.get('textures') or [])) and not (
+                native_field(fields,'Path') or native_field(fields,'PathAbsolute')):
+            return None
+        texture = fields.get('TextureObject', {}).get('state')
+        value = native_field(fields, 'DiffuseColor')
+        if texture != 'absent':
+            return None
+        if native_field(fields, 'ColorUse') is not True or type(value) is not int or not 0 <= value <= 0xFFFFFF:
+            return None
+        colors.append((value, row.get('uid')))
+    if not colors or len({value for value, _ in colors}) != 1:
+        return None
+    value = colors[0][0]
+    rgb = [(value >> shift) & 255 for shift in (0, 8, 16)]
+    return dict(status='verified', kind='native_color', rgb=rgb, diffuse_color=value,
+                source='BAZIS Material.DiffuseColor', encoding='Windows COLORREF',
+                uids=[uid for _, uid in colors],
+                sha256=sha256(bytes(rgb)).hexdigest(),
+                selection_rule='ColorUse active; DiffuseColor available; no native TextureObject',
+                texture_references_preserved=True)
+
+
+def profile_identity(proof):
+    """Exact native section, material identity and appearance. Length is separate."""
+    section=proof.get('profile_section')
+    material=proof.get('material',{})
+    if not section or material.get('identity_match') is not True:
+        return None
+    fields=material.get('fields',{})
+    keys=('MaterialName','Path','ColorUse','DiffuseColor','TransparentValue')
+    if any(fields.get(key,{}).get('state')!='available' for key in keys):
+        return None
+    return sha256(json.dumps([section,[native_field(fields,key) for key in keys]],
+                             ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
+
+def hardware_components(inventory, root_uid):
+    """Retain the native tree and select coded physical components bottom up."""
+    nodes=inventory.get('nodes', [])
+    children=[[] for _ in nodes]
+    issues=[]
+    rows=[]
+    if inventory.get('state')!='read' or not nodes:
+        issues.append(dict(uid=root_uid,reason='incomplete_hardware_inventory'))
+    for index,node in enumerate(nodes):
+        parent=node.get('parent')
+        if type(parent) is int and 0<=parent<index:
+            children[parent].append(index)
+        elif index or parent is not None:
+            issues.append(dict(uid=node.get('uid'),reason='invalid_hardware_parent'))
+    covered=set()
+    for index in reversed(range(len(nodes))):
+        node=nodes[index]
+        if node.get('auxiliary'):
+            continue
+        name,code=split_native(node.get('name'))
+        uid=node.get('uid')
+        has_component=any(child in covered for child in children[index])
+        physical=type(node.get('edges')) is int and node['edges']>0
+        issue=node.get('issue')
+        if issue or node.get('children',0)!=len(children[index]):
+            issues.append(dict(uid=uid,reason=issue or 'incomplete_children'))
+        if has_component:
+            covered.add(index)
+            continue
+        if name and code and (physical or node.get('fastener') is True) and not issue:
+            rows.append(dict(section='hardware',name=name,code=code,uid=uid,kind='commercial',
+                             source='BAZIS hardware component Name',root_uid=root_uid,node=index,
+                             variant=[node['material']] if node.get('material') else []))
+            covered.add(index)
+        elif not children[index] and not issue:
+            issues.append(dict(uid=uid,reason='physical_or_commercial_identity_unconfirmed'))
+    return rows,issues
+
+
+def from_capture(payload):
+    rows=[]
+    unknown={k:[] for k in SECTIONS}
+    panels=0
+    hardware_trees=[]
+    for obj in payload['objects']:
+        uid=obj.get('uid')
+        if obj['role'] not in ('panel','hardware','profile','solid'):
+            continue
+        proof=obj.get('appearance',{})
+        common=proof.get('object',{})
+        if obj['role']=='hardware':
+            if 'hardware_inventory' in obj:
+                inventory=obj['hardware_inventory']
+                components,issues=hardware_components(inventory,uid)
+                rows.extend(components)
+                hardware_trees.append(dict(uid=uid,inventory=inventory,issues=issues))
+                if issues or not components:
+                    unknown['hardware'].append(uid)
+                continue
+            name, code=split_native(obj.get('name'))
+            rows.append(dict(section='hardware',name=name,code=code,uid=uid,
+                             source='BAZIS object.Name',kind='native_carrier_unreconciled'))
+            unknown['hardware'].append(uid)
+            continue
+        if obj['role']=='solid':
+            rows.append(dict(section='materials',uid=uid,name=obj.get('name'),kind='undetermined_solid',source='BAZIS solid carrier'))
+            continue
+        if obj['role']=='panel':
+            panels+=1
+        raw=native_field(common,'MaterialName')
+        name,code=split_native(raw)
+        mat=proof.get('material',{}).get('fields',{})
+        same_material=bool(raw and native_field(mat,'MaterialName')==raw)
+        textures=[native_field(mat,k) for k in ('Path','PathAbsolute')] if same_material else []
+        if name:
+            rows.append(dict(section='materials',name=name,code=code,uid=uid,
+                             thickness=native_field(common,'Thickness') if obj['role']=='panel' else None,textures=textures,
+                             native_attributes=proof,source='BAZIS MaterialName',kind='substrate' if obj['role']=='panel' else 'profile_material'))
+            if obj['role']=='profile':
+                rows[-1].update(profile_identity=profile_identity(proof),
+                               native_thickness=native_field(common,'Thickness'),
+                               native_length=native_field(common,'GetRealLength'))
+        else:
+            if obj['role']=='profile':
+                rows.append(dict(section='materials',kind='profile_material',name=obj.get('name'),uid=uid,
+                    source='BAZIS profile carrier; material identity unavailable'))
+                unknown['hardware'].append(uid)
+            else:
+                unknown['materials'].append(uid)
+        if obj['role']!='panel':
+            continue
+        for key,section in (('Butts','edges'),('Plastics','materials')):
+            group=proof.get(key,{})
+            if group.get('state') not in ('available','empty') or (
+                    group.get('state')=='available' and len(group.get('items',[]))!=group.get('count',{}).get('value')):
+                unknown[section].append(uid)
+            for entry in group.get('items',[]):
+                fields=entry.get('fields',{})
+                name,code=split_native(native_field(fields,'Material'))
+                if not name:
+                    unknown[section].append(uid)
+                    continue
+                rows.append(dict(section=section,name=name,code=code,uid=uid,
+                    kind='edge' if key=='Butts' else 'layer',source='BAZIS panel.'+key,
+                    element=entry['index'],native_attributes=fields,thickness=native_field(fields,'Thickness'),
+                    variant=[native_field(fields,k) for k in ('Sign','Width') if k in fields]))
+    states={key:'incomplete' for key in SECTIONS}
+    for section in ('materials','edges'):
+        if panels and not unknown[section]:
+            states[section]='captured' if any(r['section']==section and
+                r['kind'] in ('substrate','layer','edge') for r in rows) else 'empty'
+    return dict(rows=rows,states=states,unresolved=unknown,hardware_trees=hardware_trees,
+                provenance='Native carriers; commercial coverage unverified')
+
+
+def apply_commercial_specification(evidence, data, expected_hash, hardware_textures=None):
+    """Apply the same M3, unit and hierarchical quantity contract as Export Cote."""
+    if sha256(data).hexdigest()!=expected_hash:
+        raise ValueError('Amprenta specificației comerciale native diferă de captură.')
+    root=ET.fromstring(data)
+    products=root.findall('Изделие')
+    if (root.tag!='Проект' or not root.get('Версия') or len(products)!=1 or
+            products[0].findtext('ТипОбъекта')!='Модель' or
+            Decimal(products[0].findtext('Количество','0').strip())!=1):
+        raise ValueError('Specificația comercială nu descrie un model integral.')
+
+    def number(value):
+        try:
+            n=Decimal(value.strip())
+        except InvalidOperation:
+            raise ValueError('Cantitate comercială nativă invalidă.') from None
+        if not n.is_finite() or n<0:
+            raise ValueError('Cantitate comercială nativă invalidă.')
+        return n
+
+    hardware_textures=hardware_textures or {}
+    textures={}
+    totals=defaultdict(Decimal)
+    profiles=defaultdict(Decimal)
+    unspecified=[]
+    manufacturers=defaultdict(set)
+    pending=[(products[0],Decimal(1),'0')]
+    while pending:
+        element,multiplier,position=pending.pop()
+        item=element.find('ОсновнойМатериал')
+        count=multiplier*number(element.findtext('Количество','').strip() or '1')
+        if item is not None:
+            def value(key):
+                return item.findtext(key,'').strip()
+            if element.findtext('ТипОбъекта')=='Профиль':
+                code,name=value('Код'),value('Наименование')
+                if code and name and count:
+                    profiles[code,name]+=count
+            elif value('Класс')=='M3' or (value('ID'),value('Наименование')) in hardware_textures:
+                name,code,unit=value('Наименование'),value('Код'),value('ЕдИзм')
+                if name and unit in ('buc.','set') and value('Количество'):
+                    key=code,name,unit,value('SyncID') or value('ID')
+                    totals[key]+=multiplier*number(value('Количество'))
+                    texture=hardware_textures.get((value('ID'),name))
+                    if texture:
+                        textures.setdefault(key,set()).add(texture)
+                    maker=value('Производитель')
+                    if maker:
+                        manufacturers[key].add(maker)
+                else:
+                    unspecified.append(dict(code=code,name=name,node=position))
+        children=element.findall('./СписокЭлементов/*')
+        pending.extend((child,count,f'{position}/{i}') for i,child in reversed(list(enumerate(children))))
+
+    native=defaultdict(list)
+    for row in evidence['rows']:
+        if row['section']=='hardware':
+            native[row['code'],row['name']].append(row)
+    confirmed=[]
+    identities=set()
+    for key,count in totals.items():
+        if not count:
+            continue
+        code,name,unit,material_id=key
+        identities.add((code,name))
+        refs=native.get((code,name),[])
+        confirmed.append(dict(section='hardware',kind='commercial',code=code,name=name,
+            source='BAZIS MakeXMLSpecification',document=expected_hash,commercial_id=(unit,material_id),
+            quantity=format(count,'f'),unit=unit,db_textures=sorted(textures.get(key,())),native_refs=[dict(uid=r.get('uid'),root_uid=r.get('root_uid'))
+                for r in refs],manufacturer=next(iter(manufacturers[key])) if len(manufacturers[key])==1 else None))
+    evidence['commercial_reconciliation']=dict(sha256=expected_hash, source='native_xml_same_run',
+        native_only=[dict(code=k[0],name=k[1],uids=[r.get('uid') for r in refs])
+                     for k,refs in native.items() if k not in identities],
+        xml_only=[dict(code=r['code'],name=r['name']) for r in confirmed if not r['native_refs']],
+        incomplete_xml=unspecified)
+    evidence['rows']=[r for r in evidence['rows'] if r['section']!='hardware']+confirmed
+    native_profiles=defaultdict(list)
+    for row in evidence['rows']:
+        if row['kind']=='profile_material':
+            native_profiles[row.get('code'),row.get('name')].append(row)
+    for (code,name),count in profiles.items():
+        refs=native_profiles.get((code,name),[])
+        documentary=dict(quantity=format(count,'f'),unit='buc.',document=expected_hash)
+        if refs:
+            refs[0].update(documentary)
+        else:
+            evidence['rows'].append(dict(documentary,section='materials',kind='profile_material',
+                code=code,name=name,source='BAZIS MakeXMLSpecification (profil)'))
+    evidence['states']['hardware']='incomplete' if unspecified else 'captured' if confirmed else 'empty'
+    return evidence
+
+
+def visual(root, paths):
+    if not paths:
+        return dict(status='no_verified_path')
+    relative=next(iter(sorted(paths)))
+    if not root:
+        return dict(status='root_not_configured',native_path=relative,native_paths=sorted(paths))
+    root=Path(root).resolve()
+    resolved={(root/ref).resolve() for ref in paths}
+    if len(resolved)!=1:
+        return dict(status='conflicting_native_paths',native_paths=sorted(paths))
+    path=resolved.pop()
+    if not path.is_relative_to(root):
+        return dict(status='outside_library',native_path=relative)
+    reference=dict(native_path=relative,native_paths=sorted(paths),path=str(path))
+    try:
+        data=path.read_bytes()
+    except FileNotFoundError:
+        return dict(reference,status='missing_file')
+    except OSError as exc:
+        return dict(reference,status='inaccessible_file',error=type(exc).__name__)
+    try:
+        with Image.open(BytesIO(data)) as image:
+            image.verify()
+        with Image.open(BytesIO(data)) as image:
+            image.load()
+            w,h=image.size
+            orientation=image.getexif().get(274,1)
+    except (OSError,ValueError,Image.DecompressionBombError) as exc:
+        return dict(reference,status='undecodable_file',sha256=sha256(data).hexdigest(),error=type(exc).__name__)
+    return dict(reference,status='verified',sha256=sha256(data).hexdigest(),
+                size=[w,h],orientation_metadata=orientation,kind='image',bytes=data)
+
+
+def special_sample(section,name,rows):
+    if section!='materials' or not any(r.get('source') in ('BAZIS MaterialName','BAZIS panel.Plastics')
+                                      and r.get('native_attributes') for r in rows):
+        return None
+    label=''.join(c for c in unicodedata.normalize('NFKD',name.casefold()) if not unicodedata.combining(c))
+    marker=re.match(r'^(oglinda|sticla)\b',label)
+    if not marker:
+        return None
+    kind='mirror' if marker[1]=='oglinda' else (
+        'smoked_glass' if re.search(r'\bfumur',label) else
+        'colored_glass' if re.search(r'\bcolorat',label) else
+        'clear_glass' if re.search(r'\b(transparent|clara)',label) else None)
+    if not kind:
+        return None
+    return dict(status='verified',kind='conventional_material',material_class=kind,
+                method='native_material_designation',photographic=False)
+
+
+def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
+    from collections import defaultdict
+    buckets=defaultdict(list)
+    for i,row in enumerate(evidence['rows']):
+        native_section=row['section']
+        kind=row.get('kind')
+        section={'substrate':'materials','layer':'materials','edge':'edges',
+                 'profile_material':'hardware','commercial':'hardware',
+                 'native_carrier_unreconciled':'hardware'}.get(kind)
+        if section is None:
+            raise ValueError(f'F01: rol editorial nedeterminat pentru {row.get("name")} '
+                             f'(UID {row.get("uid")}, tip {kind}, categorie {native_section}).')
+        name=row.get('name') or 'Denumire indisponibilă'
+        code=row.get('code') or ''
+        size=row.get('thickness')
+        if type(size) not in (int,float) or not math.isfinite(size) or size<=0:
+            size=None
+        # Repeated native instances with the same explicit code, full name
+        # and variant share one editorial card. Their UIDs remain separate.
+        profile_key=row.get('profile_identity') if kind=='profile_material' and not code else None
+        distinct=i if not code and not row.get('commercial_id') and not profile_key else None
+        group_kind=kind
+        if combine_panel_roles and kind in ('substrate','layer') and code and size is not None:
+            group_kind='panel_material'
+        # Resource evidence is resolved after identity grouping.
+        display=tuple(sorted((row.get('display') or {}).items()))
+        key=(section,name,code,size,group_kind,tuple(row.get('variant') or ()),distinct,display,
+             tuple(row.get('commercial_id') or ()),profile_key)
+        buckets[key].append(row)
+    sections={k:[] for k in SECTIONS}
+    for key,rows in buckets.items():
+        section,name,code,size,kind,variant,distinct,display,commercial_id,profile_key=key
+        roles=sorted({r['kind'] for r in rows})
+        if kind=='panel_material':
+            kind=roles[0] if len(roles)==1 else 'substrate_and_layer'
+        paths={ref for r in rows for ref in [r.get('texture'),*(r.get('textures') or [])] if ref}
+        sample=native_color_sample(name,code,rows) if section in ('materials','edges') else None
+        if sample:
+            asset=dict(sample,native_paths=sorted(paths))
+        else:
+            asset=library.resolve(section,name,code,paths,variant) if library else visual(texture_root,paths)
+            if asset['status']!='verified':
+                conventional=special_sample(section,name,rows)
+                if conventional:
+                    asset=dict(conventional,previous_visual=asset['status'])
+        db_paths={ref for row in rows for ref in row.get('db_textures',())}
+        if section=='hardware' and db_paths:
+            sample=visual(texture_root,db_paths)
+            if sample['status']=='verified':
+                asset=dict(sample,method='bazis_material_id_texture')
+        if not paths and not db_paths and section=='hardware' and code:
+            matches=[p for p in evidence.get('product_views',[]) if (p['code'],p['name'])==(code,name)]
+            if len(matches)==1:
+                asset=product_wireframe(matches[0])
+            elif len(matches)>1:
+                asset=dict(status='ambiguous_product_geometry')
+        sections[section].append(dict(name=name,code=code,thickness=size,kind=kind,
+            manufacturers=sorted({r['manufacturer'] for r in rows if r.get('manufacturer')}),
+            quantities=[dict(value=r['quantity'],unit=r['unit']) for r in rows if 'quantity' in r],
+            profile_instances=[dict(uid=r['uid'],Thickness=r.get('native_thickness'),
+                                    GetRealLength=r.get('native_length')) for r in rows if
+                               r['kind']=='profile_material' and r.get('uid')],
+            profile_identity=profile_key,
+            variant=variant,visual=asset,editorial_section=section,native_kind=kind,native_roles=roles,display=dict(display),
+            classification_reason={'substrate_and_layer':'exact_material_identity_with_multiple_native_roles','substrate':'panel_substrate','layer':'panel_lamination','edge':'edge_band',
+                'profile_material':'native_or_xml_profile','commercial':'commercial_hardware',
+                'native_carrier_unreconciled':'native_hardware_carrier_commercial_identity_pending'}[kind],refs=[{k:r[k] for k in ('source','uid','element','document','section','kind','native_attributes','root_uid','node','native_refs','commercial_id') if k in r} for r in rows],
+            identity_status='unresolved' if distinct is not None or kind=='native_carrier_unreconciled' else 'documentary' if all('document' in row for row in rows) else 'native',
+            rule='individual_evidence' if distinct is not None else 'section_name_code_thickness_kind_variant'))
+    if library:
+        from wf.library_index import editorial_edge_decor
+        for edge in sections['edges']:
+            if edge['visual']['status'] not in ('no_verified_path','candidate_only','missing_file'):
+                continue
+            prior=edge['visual']
+            sample,reason=editorial_edge_decor(edge,sections['materials'])
+            edge['visual']=dict(sample,prior_status=prior['status']) if sample else dict(prior,edge_decor_reason=reason)
+    for rows in sections.values():
+        rows.sort(key=lambda x:(x['name'].casefold(),x['code'],x['thickness'] or 0))
+    return dict(sections=sections,states=evidence['states'],unresolved=evidence.get('unresolved',{}),
+                hardware_trees=evidence.get('hardware_trees',[]),
+                commercial_reconciliation=evidence.get('commercial_reconciliation'),
+                provenance=evidence.get('provenance'))
+
+
+def hardware_title(articles):
+    makers={}
+    for article in articles['sections']['hardware']:
+        visual=article['visual']
+        proof=visual.get('proof') or {}
+        pair=(proof.get('checks') or {}).get('manufacturer',[])
+        documented=[pair[0]] if len(pair)==2 and pair[0] and pair[0]==pair[1] else []
+        if visual.get('method')=='verified_local_hardware_image' and proof.get('manufacturer'):
+            documented.append(proof['manufacturer'])
+        for maker in [*article.get('manufacturers',[]),*documented]:
+            normalized=' '.join(maker.upper().split())
+            if normalized:
+                makers.setdefault(normalized.casefold(),normalized)
+    names=sorted(makers.values())
+    if not names:
+        return 'FERONERIE'
+    return 'FERONERIE PREMIUM — '+(' ȘI '.join([', '.join(names[:-1]),names[-1]]) if len(names)>1 else names[0])
+
+
+def public_report(value):
+    return dict(value,sections={k:[dict(row,visual={k:v for k,v in row['visual'].items() if k not in ('bytes','segments')})
+                    for row in rows] for k,rows in value['sections'].items()})
+
+
+
+
+def product_wireframe(proof):
+    """Project a single independently identified leaf with all native edge slots."""
+    geometry=proof['geometry']
+    edges=geometry.get('edges',[])
+    if (proof.get('child_count')!=0 or geometry.get('coordinate_space')!='global'
+            or not edges or [e['index'] for e in edges]!=list(range(geometry.get('count',-1)))):
+        return dict(status='incomplete_product_geometry')
+    segments=[]
+    count=0
+    axes=views()['iso']
+    for edge in edges:
+        points=edge['points_global_mm']
+        count+=len(points)
+        if len(points)<2 and edge.get('native_data',{}).get('values',{}).get('Count')!=len(points):
+            return dict(status='incomplete_product_geometry')
+        projected=[]
+        for point in points:
+            values=[point.get(a) for a in 'xyz']
+            if not all(type(v) in (int,float) and math.isfinite(v) for v in values):
+                return dict(status='invalid_product_geometry')
+            projected.append(tuple(dot(values,axis) for axis in axes))
+        segments.extend((a,b) for a,b in zip(projected,projected[1:]) if a!=b)
+    if not segments or count!=geometry.get('vertex_count'):
+        return dict(status='incomplete_product_geometry')
+    canonical=repr(segments).encode('ascii')
+    return dict(status='verified',kind='native_wireframe',uid=proof['uid'],source=proof['source'],
+                segment_count=len(segments),sha256=sha256(canonical).hexdigest(),segments=segments)
+
+
+
+
+
+def apply_candidate_preview(catalog_result, candidates, root):
+    for candidate in candidates:
+        key=(candidate['name'],candidate['code'],candidate['thickness'])
+        matches=[r for r in catalog_result['sections']['materials']
+                 if (r['name'],r['code'],r['thickness'])==key]
+        if len(matches)!=1 or matches[0]['visual']['status'] in ('verified','candidate_preview'):
+            raise ValueError('Previzualizare: identitate absentă, ambiguă sau resursă deja confirmată')
+        asset=visual(root,{candidate['path']})
+        if asset['status']!='verified' or asset['sha256']!=candidate['sha256']:
+            raise ValueError('Previzualizare: fișierul candidat nu corespunde dovezii')
+        matches[0]['visual']=dict(asset,status='candidate_preview',association='not_confirmed')
+    if not candidates:
+        raise ValueError('Previzualizare: lista de candidați este goală')
+    catalog_result['candidate_preview']=True
