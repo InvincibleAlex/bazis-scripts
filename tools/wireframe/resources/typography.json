@@ -1,0 +1,48 @@
+{
+  "target": "Avenir Next",
+  "size_scale": 1.0,
+  "pages": {
+    "f01_f02_top_mm": 40,
+    "f03_top_mm": 10,
+    "bottom_mm": 10
+  },
+  "prototype": {
+    "file": null
+  },
+  "status": "Exportul nativ cere fonturi Avenir compatibile local. Avenir Next Cyr Regular este opțiunea provizorie declarată în consolă și diagnostic.",
+  "f01": {
+    "layout": "compact",
+    "min_iso_mm": 85,
+    "min_iso_draw_mm": 50,
+    "min_font_pt": 7.8,
+    "min_card_mm": 21,
+    "type_profiles": {
+      "A": {
+        "name": 6,
+        "code": 5.5,
+        "attr": 5.5,
+        "missing": 5.5,
+        "native": 5.5,
+        "minimum": 5.5,
+        "spacing": {
+          "pad": 1.55,
+          "gap": 2.4,
+          "missing": 2.5
+        }
+      },
+      "B": {
+        "name": 5,
+        "code": 5,
+        "attr": 5,
+        "missing": 5,
+        "native": 5,
+        "minimum": 5,
+        "spacing": {
+          "pad": 1.35,
+          "gap": 2.2,
+          "missing": 2.25
+        }
+      }
+    }
+  }
+}

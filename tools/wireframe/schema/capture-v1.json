@@ -1,0 +1,386 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAIC Export Wireframe capture v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "units",
+    "edge_space",
+    "source",
+    "objects"
+  ],
+  "properties": {
+    "schema": {
+      "const": "paic.wireframe.capture/1"
+    },
+    "units": {
+      "const": "mm"
+    },
+    "edge_space": {
+      "const": "global"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "identity",
+        "build",
+        "mode",
+        "scope",
+        "configuration",
+        "sha256"
+      ],
+      "properties": {
+        "identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "const": "whole_model"
+        },
+        "configuration": {
+          "enum": [
+            "montaj",
+            "ofertare",
+            "necunoscută"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "fingerprint_kind": {
+          "type": "string"
+        },
+        "surface_contract": {
+          "const": "paic.wireframe.surface/1"
+        }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "parent",
+          "role",
+          "visible"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "enum": [
+              "assembly",
+              "panel",
+              "hardware",
+              "profile",
+              "auxiliary",
+              "solid"
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "edge_status": {
+            "enum": [
+              "native",
+              "unavailable"
+            ]
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "origin",
+                  "axes"
+                ],
+                "properties": {
+                  "origin": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "axes": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "items": {
+                      "$ref": "#/$defs/point"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "edges": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/point"
+              }
+            }
+          },
+          "faces": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/point"
+              }
+            }
+          },
+          "surface_status": {
+            "enum": [
+              "native",
+              "invalid",
+              "unavailable",
+              "absent",
+              "inaccessible",
+              "empty",
+              "limited"
+            ]
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "edge_refs": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "appearance": {
+            "type": "object"
+          },
+          "surface_mesh": {
+            "type": "object",
+            "required": [
+              "source",
+              "grouping",
+              "groups",
+              "local_space",
+              "global_space",
+              "local_triangles",
+              "triangle_attributes"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "direct",
+                  "AsMesh"
+                ]
+              },
+              "grouping": {
+                "const": "native_triangle_list"
+              },
+              "local_space": {
+                "const": "object_local"
+              },
+              "global_space": {
+                "const": "global"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "list_index",
+                    "start",
+                    "count"
+                  ],
+                  "properties": {
+                    "list_index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "local_triangles": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "triangle_attributes": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "channels": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "visible": {
+              "const": true
+            },
+            "role": {
+              "enum": [
+                "panel",
+                "hardware",
+                "profile",
+                "solid"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "uid",
+            "edge_status",
+            "edges"
+          ],
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "edge_status": {
+              "const": "native"
+            },
+            "edges": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      }
+    },
+    "native_inventory": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "article_evidence": {
+      "type": "object",
+      "required": [
+        "rows",
+        "states"
+      ],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "section",
+              "name",
+              "source"
+            ],
+            "properties": {
+              "section": {
+                "enum": [
+                  "materials",
+                  "edges",
+                  "hardware"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string"
+              },
+              "texture": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "states": {
+          "type": "object",
+          "required": [
+            "materials",
+            "edges",
+            "hardware"
+          ],
+          "additionalProperties": {
+            "enum": [
+              "captured",
+              "incomplete",
+              "empty"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    }
+  }
+}

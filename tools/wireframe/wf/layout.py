@@ -1,0 +1,159 @@
+"""Measure, allocate and fit A4 portrait boxes, with coordinates from top-left."""
+from dataclasses import dataclass
+
+PAGE = (210,297)
+
+
+@dataclass(frozen=True)
+class Box:
+    x: float
+    top: float
+    width: float
+    height: float
+
+    def inset(self, pad):
+        if 2*pad>=min(self.width,self.height):
+            raise ValueError('Padding mai mare decât zona de conținut')
+        return Box(self.x+pad,self.top+pad,self.width-2*pad,self.height-2*pad)
+
+
+@dataclass(frozen=True)
+class Zone:
+    name: str
+    measured: float
+    minimum: float
+    maximum: float
+    grow: float = 0
+    visible: bool = True
+
+
+def stack(area, zones, gap):
+    active=[zone for zone in zones if zone.visible]
+    if len({x.name for x in active})!=len(active) or gap<0:
+        raise ValueError('Casete duplicate sau spațiere invalidă')
+    heights={}
+    for zone in active:
+        h=max(zone.measured,zone.minimum)
+        if not 0<=zone.minimum<=h<=zone.maximum or zone.grow<0:
+            raise ValueError(f'Limite sau conținut incompatibil: {zone.name}')
+        heights[zone.name]=h
+    left=area.height-sum(heights.values())-max(0,len(active)-1)*gap
+    if left<-1e-9:
+        raise ValueError('Conținutul depășește aria imprimabilă')
+    while left>1e-8:
+        flexible=[z for z in active if z.grow and heights[z.name]+1e-8<z.maximum]
+        if not flexible:
+            break
+        used=0
+        for z in flexible:
+            delta=min(z.maximum-heights[z.name],left*z.grow/sum(x.grow for x in flexible))
+            heights[z.name]+=delta
+            used+=delta
+        left-=used
+    top=area.top
+    result={}
+    for z in active:
+        result[z.name]=Box(area.x,top,area.width,heights[z.name])
+        top+=heights[z.name]+gap
+    return result
+
+
+def columns(box, count, gap):
+    width=(box.width-(count-1)*gap)/count
+    if width<=0:
+        raise ValueError('Coloane fără spațiu disponibil')
+    return [Box(box.x+i*(width+gap),box.top,width,box.height) for i in range(count)]
+
+
+def fit(boxes, bounds):
+    if boxes.keys()!=bounds.keys() or not boxes:
+        raise ValueError('Casetele și vederile trebuie să corespundă')
+    limits=[]
+    for key,rect in boxes.items():
+        x0,y0,x1,y1=bounds[key]
+        limits.extend([space/extent for space,extent in ((rect.width,x1-x0),(rect.height,y1-y0)) if extent>0])
+    if not limits or min(limits)<=0:
+        raise ValueError('Geometria nu se poate încadra')
+    return min(limits)
+
+
+def placement(box,bounds,scale):
+    x0,y0,x1,y1=bounds
+    origin=(box.x+(box.width-(x1-x0)*scale)/2,
+            box.top+(box.height-(y1-y0)*scale)/2)
+    return lambda point:(origin[0]+(point[0]-x0)*scale,origin[1]+(y1-point[1])*scale)
+
+
+def sheet_boxes(sheet, measure, pages=None):
+    pages=pages or {}
+    top=pages.get('f01_f02_top_mm',40)+2 if sheet in ('01','02') else pages.get('f03_top_mm',10)
+    bottom=PAGE[1]-pages.get('bottom_mm',10)
+    if not 0<=top<bottom<=PAGE[1] or (sheet in ('01','02') and top<42):
+        raise ValueError('Rezerve Pages incompatibile cu formatul A4')
+    area=Box(10,top,190,bottom-top)
+    header=Zone('identity',measure('Identification',9),8,16)
+    def view(name,minimum,maximum=230,grow=1):
+        return Zone(name,minimum,minimum,maximum,grow)
+    if sheet=='01':
+        return stack(area,[header,view('iso',108),Zone('caption',measure('Caption',8.5),5,9),
+            Zone('materials',measure('Materiale',9)+14,23,40),
+            Zone('edges',measure('Canturi',9)+8,16,34),
+            Zone('hardware',measure('Feronerie',9)+17,27,50)],2)
+    if sheet=='02':
+        return stack(area,[header,view('fill',130),Zone('caption',measure('Caption',8.5),5,9)],2)
+    plan=stack(area,[header,view('front',88,115,2),view('top',44,80),
+                     view('sides',63,105,2)],2)
+    plan['left'],plan['right']=columns(plan.pop('sides'),2,4)
+    return plan
+
+def annotation_slot(box, reserve=(13,4,11,10)):
+    left,top,right,bottom=reserve
+    if min(reserve)<0 or left+right>=box.width or top+bottom>=box.height:
+        raise ValueError('Rezervă de cote invalidă')
+    return Box(box.x+left,box.top+top,box.width-left-right,box.height-top-bottom)
+
+
+def fit_orthogonal(boxes,bounds,reservations=None):
+    """Maximize common scale within the existing front/top/two-sides layout."""
+    # Keep the full WF-02 annotations reserve on every view. Same row
+    # order and span as Rev. 0.1, with orthographic aspect ratio unchanged.
+    rows=(('front',),('top',),('left','right'))
+    reservations=reservations or {}
+    def reserve(k):
+        return reservations.get(k,(13,4,11,10))
+    def horizontal(k):
+        l,_,r,_=reserve(k)
+        return l+r
+    def vertical(k):
+        _,a,_,b=reserve(k)
+        return a+b
+    min_row=(55,42,60)
+    area=boxes['left'].top+boxes['left'].height-boxes['front'].top
+    gap=boxes['top'].top-boxes['front'].top-boxes['front'].height
+    usable=area-2*gap
+    def extents(k):
+        x,y,u,v=bounds[k]
+        return u-x,v-y
+    maximum=min((boxes[k].width-horizontal(k))/extents(k)[0]
+                for k in bounds if extents(k)[0]>0)
+    def required(scale):
+        return [max(minimum,max(vertical(k)+scale*extents(k)[1] for k in keys))
+                for minimum,keys in zip(min_row,rows)]
+    lo,hi=0,maximum
+    if sum(required(0))>usable:
+        raise ValueError('Arie F03 insuficientă pentru rezerve')
+    for _ in range(48):
+        mid=(lo+hi)/2
+        if sum(required(mid))<=usable:lo=mid
+        else:hi=mid
+    heights=required(lo)
+    slack=max(0,usable-sum(heights))
+    top=boxes['front'].top
+    new_boxes=dict(boxes)
+    for keys,h in zip(rows,heights):
+        h+=slack/3
+        for k in keys:
+            box=boxes[k]
+            new_boxes[k]=Box(box.x,top,box.width,h)
+        top+=h+gap
+    return new_boxes

@@ -1,0 +1,50 @@
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import runpy
+import xml.etree.ElementTree as ET
+
+
+def read_hardware_textures(xml):
+    ids=set()
+    for item in ET.fromstring(xml).iter('ОсновнойМатериал'):
+        key=item.findtext('ID','').strip()
+        if key.isascii() and key.isdecimal() and item.findtext('ЕдИзм','').strip() in ('buc.','set'):
+            ids.add(int(key))
+    if not ids:
+        return {}
+
+    configured=os.environ.get('PAIC_WF_MATERIAL_READER')
+    if not configured and os.environ.get('PAIC_ROOT'):
+        configured=Path(os.environ['PAIC_ROOT'])/'Scripts/Export Tabele/tools/read_material_designations.py'
+    if not configured:
+        raise RuntimeError('Configurează cititorul de materiale BAZIS.')
+    reader=runpy.run_path(str(configured))
+    import firebirdsql
+    from firebirdsql.consts import ISOLATION_LEVEL_READ_COMMITED_RO
+    config=json.loads((reader['ROOT']/'runtime.json').read_text(encoding='utf-8-sig'))['database']
+    connection=firebirdsql.connect(host=config['server'],port=config['port'],database=config['database'],
+        user=config.get('user','SYSDBA'),password=reader['password'](),charset='UTF8',timeout=5,
+        isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
+    matches={}
+    try:
+        cursor=connection.cursor()
+        cursor.execute('SELECT MON$READ_ONLY FROM MON$TRANSACTIONS WHERE MON$TRANSACTION_ID=CURRENT_TRANSACTION')
+        if cursor.fetchone()!=(1,):
+            raise RuntimeError('Tranzacția BAZIS nu este doar în citire.')
+        ordered=sorted(ids)
+        for start in range(0,len(ordered),250):
+            batch=ordered[start:start+250]
+            placeholders=','.join('?' for _ in batch)
+            cursor.execute('SELECT M.ID_M,M.NAME_MAT,T.NAME_TEXTURE FROM MATERIAL M JOIN PARAM_TEXTURE T'
+                           ' ON T.ID_M=M.ID_M WHERE M.HAS_TEXTURE=1 AND M.ID_M IN ('+placeholders+')',tuple(batch))
+            for material_id,name,filename in cursor.fetchall():
+                path=PureWindowsPath((filename or '').strip())
+                if (not name or path.anchor or '..' in path.parts or len(path.parts)<2
+                        or path.parts[0].casefold()!='texturi feronerie'
+                        or path.suffix.casefold() not in ('.jpg','.jpeg','.png')):
+                    continue
+                matches.setdefault((str(material_id),name.strip()),set()).add(str(path))
+    finally:
+        connection.close()
+    return {key:next(iter(paths)) for key,paths in matches.items() if len(paths)==1}
