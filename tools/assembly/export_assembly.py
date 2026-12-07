@@ -341,7 +341,7 @@ def write_pdf(report,output,plan,work_views=None,include_final=True,before_step=
                 mp,mh=work_views[module['id']]
                 view_parts={p['id']:p for p in mp}
             else:view_parts=parts
-            from inventory_layout import inventory_rows,draw_inventory_rows,draw_numbered_labels
+            from inventory_layout import inventory_rows,draw_inventory_rows,draw_numbered_labels,panel_inventory_color
             pending=list(mp)
             while pending:
                 header(module['name']+' | Inventar plăci','')
@@ -353,7 +353,7 @@ def write_pdf(report,output,plan,work_views=None,include_final=True,before_step=
                 figure=(30,65,table_x-50,H-155)
                 profiles=profile_items(report) if inventory_only else []
                 point=draw_scene(c,mp,None,[0,0,0],(figure[0]+35,figure[1],figure[2]-70,figure[3]),mp+mh+profiles,hardware=mh,color_hardware=True,profiles=profiles)
-                draw_numbered_labels(c,shown,point,figure)
+                draw_numbered_labels(c,shown,point,figure,color_for=panel_inventory_color)
                 draw_inventory_rows(c,batch,table_x,H-95,table_width,font_size=6 if inventory_only else 6.5)
                 c.showPage()
             if mh and not inventory_only:
