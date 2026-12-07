@@ -35,14 +35,15 @@ def read_hardware_textures(xml):
         ordered=sorted(ids)
         for start in range(0,len(ordered),250):
             batch=ordered[start:start+250]
-            placeholders=','.join('?' for _ in batch)
+            # IDs are validated integers from the XML. Literal IDs avoid driver input metadata errors.
+            sql_ids=','.join(str(material_id) for material_id in batch)
             cursor.execute('SELECT M.ID_M,M.NAME_MAT,T.NAME_TEXTURE FROM MATERIAL M JOIN PARAM_TEXTURE T'
-                           ' ON T.ID_M=M.ID_M WHERE M.HAS_TEXTURE=1 AND M.ID_M IN ('+placeholders+')',tuple(batch))
+                           ' ON T.ID_M=M.ID_M WHERE M.HAS_TEXTURE=1 AND M.ID_M IN ('+sql_ids+')')
             for material_id,name,filename in cursor.fetchall():
                 path=PureWindowsPath((filename or '').strip())
                 if (not name or path.anchor or '..' in path.parts or len(path.parts)<2
                         or path.parts[0].casefold()!='texturi feronerie'
-                        or path.suffix.casefold() not in ('.jpg','.jpeg','.png')):
+                        or path.suffix.casefold() not in ('.jpg','.jpeg','.png','.bmp')):
                     continue
                 matches.setdefault((str(material_id),name.strip()),set()).add(str(path))
     finally:
