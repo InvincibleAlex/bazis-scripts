@@ -10,7 +10,7 @@ import json
 import os
 import re
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT=Path(__file__).resolve().parent
@@ -94,10 +94,7 @@ def main():
     p.add_argument('--library-share',default=os.environ.get('PAIC_WF_LIBRARY_SHARE'))
     p.add_argument('--publish-local-cache',type=Path)
     p.add_argument('--f01-editorial-register',type=Path)
-    p.add_argument('--f01-catalog-index',type=Path)
     a=p.parse_args()
-    if a.f01_catalog_index and '01' not in a.sheets:
-        p.error('Catalogul furnizorului este disponibil numai pentru prototipul F01')
     if a.f01_editorial_register and ('01' not in a.sheets or not a.library_index):
         p.error('Registrul editorial necesită o rulare F01 cu index vizual')
     if a.full_visual_diagnostic and (a.sheets!=['01'] or a.candidate_textures or 'diagnostic' not in a.output.stem.casefold()):
@@ -114,8 +111,6 @@ def main():
         destinations.append(a.native_picture.resolve())
     if a.f01_editorial_register:
         destinations.append(a.f01_editorial_register.resolve())
-    if a.f01_catalog_index:
-        destinations.append(a.f01_catalog_index.resolve())
     for extra in (a.diagnostic,a.trace,a.library_index,a.publish_local_cache):
         if extra:destinations.append(extra.resolve())
     if len(set(destinations))!=len(destinations):
@@ -171,7 +166,6 @@ def main():
         progress('Identificarea resurselor vizuale','F01')
     library=None
     library_stats=None
-    catalog_data=json.loads(a.f01_catalog_index.read_bytes()) if a.f01_catalog_index else None
     if a.library_index and any(sheet in a.sheets for sheet in ('01','02')):
         if not a.texture_root:
             p.error('Indexul cere o radacina --texture-root')
@@ -186,12 +180,7 @@ def main():
                 if any(not isinstance(row.get(key), str) or not row[key].strip()
                        for key in ('code', 'name', 'relative', 'sha256', 'evidence')):
                     p.error('Registrul editorial conține o intrare incompletă')
-        aliases=[]
-        if catalog_data:
-            history=catalog_data.get('historical_source')
-            if isinstance(history,str) and PureWindowsPath(history).is_absolute():
-                aliases.append(PureWindowsPath(history).parent/a.texture_root.name)
-        library=LibraryIndex(a.texture_root,a.library_index,a.library_share,editorial_register,aliases)
+        library=LibraryIndex(a.texture_root,a.library_index,a.library_share,editorial_register,[])
         if a.publish_local_cache:
             library.rank_cache=a.publish_local_cache.parent/'asset-ranks-v1'
         library_stats=library.update()
@@ -207,9 +196,6 @@ def main():
                 progress('Indexul local de reutilizare nu a putut fi actualizat','F01')
     articles=catalog(evidence,a.texture_root,combine_panel_roles=True,library=library) if evidence is not None and '01' in a.sheets else None
     if articles is not None:
-        if a.f01_catalog_index:
-            from wf.catalog_assets import apply_catalog_assets
-            apply_catalog_assets(articles,a.f01_catalog_index,catalog_data)
         articles['titles']={'hardware':hardware_title(articles)}
         hardware=articles['sections']['hardware']
         with_photo=sum(row['visual'].get('method')=='bazis_material_id_texture' for row in hardware)
