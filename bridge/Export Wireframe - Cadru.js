@@ -455,9 +455,12 @@
     var args=[output,'--diagnostic',output+'.wf.json','--native-fonts','--sheets'].concat(sheets);
     try {
         var brandConfig=JSON.parse(fs.readFileSync(path.join(root,'native_config.json'),'utf8'));
-        if(typeof brandConfig.logo==='string' && brandConfig.logo && !path.isAbsolute(brandConfig.logo) &&
-           brandConfig.logo.split(/[\\/]/).indexOf('..')===-1)
-            args=args.concat(['--logo',path.join(commonRoot,brandConfig.logo)]);
+        // Logo and footer files are relative to the shared Bazis root.
+        [['logo','--logo'],['footer','--footer']].forEach(function(pair){
+            var value=brandConfig[pair[0]];
+            if(typeof value==='string' && value && !path.isAbsolute(value) && value.split(/[\\/]/).indexOf('..')===-1)
+                args=args.concat([pair[1],path.join(commonRoot,value)]);
+        });
     } catch(error) { progress('Logo-ul din native_config.json nu a putut fi citit: '+error.message); }
 
     var visualArgs=[];

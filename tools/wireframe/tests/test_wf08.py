@@ -77,8 +77,9 @@ class F1ContinuationTests(unittest.TestCase):
             self.assertEqual(list(report), ['01', *extra, '03'])
             texts = [page.extract_text() for page in reader.pages]
             total = 1 + len(extra)
-            for number in range(1, total + 1):
-                self.assertIn(f'{number}/{total}', texts[number - 1])
+            # No page counter on any page (only the '(continuare)' mark).
+            for page_text in texts[:total]:
+                self.assertNotIn(f'/{total}', page_text)
             self.assertIn('(continuare)', texts[1])
             self.assertNotIn('(continuare)', texts[0])
             printed = re.findall(r'\b(?:MA|ED|HA)\d{3}\b', '\n'.join(texts[:total]))
