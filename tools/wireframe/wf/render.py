@@ -12,7 +12,7 @@ from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 from wf.layout import (PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot,
-                       fit_material_views, brand_box, content_top, footer_box)
+                       fit_material_views, brand_box, content_top, footer_box, LEFT, WIDTH)
 from wf.projection import views, project
 from wf import editorial
 
@@ -271,14 +271,19 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         area=footer_box(settings.get('pages',{}))
         size=brand_settings.get('footer_pt',7.5)
         lines=max(len(left),len(right))
-        step=area.height/lines
+        # No padding below: the descent of the last line sits on the footer's bottom edge.
+        face=pdfmetrics.getFont(fonts['regular']).face
+        descent=abs(getattr(face,'descent',-250) or -250)/1000*size*text_scale/mm
+        leading=size*text_scale*1.3/mm
+        def baseline_of(i,count):
+            return area.height-descent-(count-1-i)*leading
         half=area.width/2-2
         for i,label in enumerate(left):
-            text(fitted(label,half,size),Box(area.x,area.top,half,area.height),step*i+step*.75,size)
+            text(fitted(label,half,size),Box(area.x,area.top,half,area.height),baseline_of(i,len(left)),size)
         for i,item in enumerate(right):
             label=fitted(item['text'],half,size)
             box=Box(area.x+area.width-half,area.top,half,area.height)
-            baseline=step*i+step*.75
+            baseline=baseline_of(i,len(right))
             text(label,box,baseline,size,right=True)
             width=pdfmetrics.stringWidth(label,fonts['regular'],size*text_scale)
             x1=(area.x+area.width)*mm
@@ -306,7 +311,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     full_visuals=f01.get('full_visuals',False)
     type_profile=f01.get('type_profile')
     pages=settings.get('pages',{})
-    content_bottom=PAGE[1]-pages.get('bottom_mm',10)
+    content_bottom=PAGE[1]-pages.get('bottom_mm',15)
     iso_top=content_top(pages)+10
     catalogs=editorial.plan(articles,font,text_scale,f01.get('min_iso_mm',85),
                             type_profile.get('minimum',5) if type_profile else f01.get('min_font_pt',7.8),
@@ -322,8 +327,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         boxes=sheet_boxes(sheet,measure,pages)
         if catalogs and sheet=='01':
             used=editorial.section_height(catalogs[0][0],mode)
-            boxes['caption']=Box(10,content_bottom-used-7,190,5)
-            boxes['iso']=Box(10,iso_top,190,boxes['caption'].top-iso_top-2)
+            boxes['caption']=Box(LEFT,content_bottom-used-7,WIDTH,5)
+            boxes['iso']=Box(LEFT,iso_top,WIDTH,boxes['caption'].top-iso_top-2)
             if boxes['iso'].height<f01.get('min_iso_mm',85):
                 raise editorial.CapacityError('D09: rezerva Pages nu permite izometria minimă F01.')
             for section in editorial.SECTIONS:
