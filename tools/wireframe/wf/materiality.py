@@ -3,6 +3,7 @@ from copy import copy
 from hashlib import sha256
 from io import BytesIO
 from math import ceil
+from pathlib import PureWindowsPath
 from time import perf_counter
 
 import numpy as np
@@ -218,13 +219,19 @@ def prepare_native(payload, geometry, texture_root):
             if not mat or not any(value(mat,key) is not None for key in ('Path','PathAbsolute','DiffuseColor')):
                 mat=panel_mat
             path=value(mat,'Path') or value(mat,'PathAbsolute')
-            use_texture=bool(path and not value(mat,'ColorUse',False))
+            catalog_photo = (
+                role == 'profile' and isinstance(path, str)
+                and any(part.casefold() == 'texturi feronerie' for part in PureWindowsPath(path).parts[:-1])
+            )
+            use_texture = bool(path and not catalog_photo and not value(mat, 'ColorUse', False))
+
             def valid_color(color):
                 return type(color) is int and 0 <= color <= 0xFFFFFF
 
-            color=value(mat,'DiffuseColor') if value(mat,'ColorUse') is True else None
+            color = value(mat, 'DiffuseColor') if catalog_photo or value(mat, 'ColorUse') is True else None
             if not valid_color(color):
-                color=value(panel_mat,'DiffuseColor') if value(panel_mat,'ColorUse') is True else None
+                color = (value(panel_mat, 'DiffuseColor')
+                         if catalog_photo or value(panel_mat, 'ColorUse') is True else None)
             if not valid_color(color):
                 color=value(obj_fields,'Color')
             solid_mode='color' if valid_color(color) else 'neutral_gray'
