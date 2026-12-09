@@ -11,12 +11,32 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
-from wf.layout import PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot, fit_material_views
+from wf.layout import (PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot,
+                       fit_material_views, brand_box, content_top)
 from wf.projection import views, project
 from wf import editorial
 
 CAPTIONS={'front':'Vedere din față','top':'Vedere aeriană','left':'Vedere din stânga','right':'Vedere din dreapta'}
 IDENTITY={'01':'Specificație generală','02':'Materialitate','03':'Geometrie și încadrare'}
+
+
+def brand_logo(path, crop_bottom=1):
+    """Keep only the wordmark at the top of the full logo and trim the blank margins."""
+    from reportlab.lib.utils import ImageReader
+    with Image.open(path) as source:
+        image=source.convert('RGBA')
+    w,h=image.size
+    if 0<crop_bottom<1:
+        image=image.crop((0,0,w,max(1,round(h*crop_bottom))))
+    # Trim on alpha and on white, whichever the file uses for its background.
+    ink=ImageChops.multiply(image.getchannel('A'),ImageOps.invert(image.convert('L')))
+    box=ink.point(lambda v:255 if v>16 else 0).getbbox()
+    if box:
+        image=image.crop(box)
+    stream=BytesIO()
+    image.save(stream,'PNG')
+    stream.seek(0)
+    return ImageReader(stream),image.width/image.height
 
 
 def choose_font(settings, base):
@@ -155,7 +175,7 @@ def load_viewport_picture(path, provenance):
 
 
 def render(path, source, objects, sheets, settings, base, debug=False, trace=None, articles=None,
-           f02=None, progress=None, native_picture=None):
+           f02=None, progress=None, native_picture=None, brand=None):
     if settings.get('native_fonts'):
         faces,reason=native_fonts()
         fonts={role:entry[0] for role,entry in faces.items()}
@@ -199,6 +219,50 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         c.setStrokeGray(.5)
         c.setLineWidth(.12*mm)
         c.line(box.x*mm,py(box.top),(box.x+box.width)*mm,py(box.top))
+    def fitted(label,width,size,role='regular'):
+        """Shorten a label with an ellipsis so it never leaves its box."""
+        face=fonts[role]
+        label=str(label)
+        limit=width*mm
+        if pdfmetrics.stringWidth(label,face,size*text_scale)<=limit:
+            return label
+        while label and pdfmetrics.stringWidth(label+'…',face,size*text_scale)>limit:
+            label=label[:-1]
+        return label.rstrip()+'…' if label else ''
+    brand=brand or {}
+    brand_settings=settings.get('brand',{})
+    logo=None
+    if brand.get('logo'):
+        logo=brand_logo(Path(brand['logo']),brand_settings.get('logo_crop_bottom',1))
+    def cap_height(size):
+        face=pdfmetrics.getFont(fonts['regular']).face
+        cap=getattr(face,'capHeight',700) or 700
+        return cap/1000*size*text_scale/mm
+    def draw_brand():
+        """Logo on the left and project / order on the right, on the same line."""
+        area=brand_box(settings.get('pages',{}))
+        logo_box=None
+        if logo:
+            reader,ratio=logo
+            width=area.height*ratio
+            c.drawImage(reader,area.x*mm,py(area.top+area.height),width=width*mm,height=area.height*mm,
+                        mask='auto')
+            logo_box=Box(area.x,area.top,width,area.height)
+        label=brand.get('project') or ''
+        if label:
+            size=brand_settings.get('header_pt',9)
+            free=area.width-(logo_box.width+4 if logo_box else 0)
+            # Text is centred vertically on the middle of the logo.
+            text(fitted(label,free,size),Box(area.x+area.width-free,area.top,free,area.height),
+                 area.height/2+cap_height(size)/2,size,right=True)
+        return {'brand':asdict(area),**({'logo':asdict(logo_box)} if logo_box else {})}
+    def identity_line(info,title):
+        """Rule, model name (BAZIS article) on the left and sheet title on the right."""
+        rule(info)
+        text(title,info,5,9,right=True,role='demi')
+        free=info.width-pdfmetrics.stringWidth(title,fonts['demi'],9*text_scale)/mm-6
+        if free>10:
+            text(fitted(source.get('label') or 'Model',free,10),Box(info.x,info.top,free,info.height),5,10)
     reservations=settings.get('annotation_reservations_mm',{})
     f01=settings.get('f01',{})
     local=os.getenv('LOCALAPPDATA')
@@ -208,7 +272,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     type_profile=f01.get('type_profile')
     pages=settings.get('pages',{})
     content_bottom=PAGE[1]-pages.get('bottom_mm',10)
-    iso_top=pages.get('f01_f02_top_mm',40)+12
+    iso_top=content_top(pages)+10
     catalogs=editorial.plan(articles,font,text_scale,f01.get('min_iso_mm',85),
                             type_profile.get('minimum',5) if type_profile else f01.get('min_font_pt',7.8),
                             f01.get('min_card_mm',21),mode,type_profile,full_visuals,
@@ -229,12 +293,9 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 raise editorial.CapacityError('D09: rezerva Pages nu permite izometria minimă F01.')
             for section in editorial.SECTIONS:
                 boxes.pop(section)
+        boxes.update({k:Box(**v) for k,v in draw_brand().items()})
         info=boxes['identity']
-        rule(info)
-        text('Ansamblu Mobilier / '+IDENTITY[sheet]+(f' — 1/{f01_pages}' if sheet=='01' and f01_pages>1 else ''),
-             info,5,9,right=True,role='demi')
-        if sheet=='03':
-            text(source.get('label') or 'Model',Box(info.x,info.top,94,info.height),5,10)
+        identity_line(info,'Ansamblu Mobilier / '+IDENTITY[sheet]+(f' — 1/{f01_pages}' if sheet=='01' and f01_pages>1 else ''))
         if sheet=='01':
             keys=('iso',)
         elif sheet=='03':
@@ -409,9 +470,9 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                     progress(f'F01: pagina de continuare {number} din {f01_pages}')
                 pdf_start=perf_counter()
                 extra=sheet_boxes('01',measure,pages)
+                brand_boxes=draw_brand()
                 info=extra['identity']
-                rule(info)
-                text(f'Ansamblu Mobilier / {IDENTITY["01"]} — {number}/{f01_pages}',info,5,9,right=True,role='demi')
+                identity_line(info,f'Ansamblu Mobilier / {IDENTITY["01"]} — {number}/{f01_pages}')
                 cells=editorial.draw(page,c,font,size,leading,articles,iso_top,py,rule,text,mode,full_visuals,
                                      hardware_fonts=fonts,raster_cache=raster_cache)
                 if debug:
@@ -421,7 +482,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                     for box in [info,*cells.values()]:
                         c.rect(box.x*mm,py(box.top+box.height),box.width*mm,box.height*mm,fill=0)
                     c.setDash()
-                report[f'01.{number}']={'boxes':{'identity':asdict(info)},
+                report[f'01.{number}']={'boxes':{'identity':asdict(info),**brand_boxes},
                     'item_boxes':{k:asdict(v) for k,v in cells.items()},'projections':{},
                     'continuation_of':'01','continued_sections':sorted(page.continued),
                     'editorial':{key:{'rows':len(rows),'height_mm':editorial.LAYOUTS[mode]['head']+sum(h for h,_ in rows)}

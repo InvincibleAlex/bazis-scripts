@@ -2,9 +2,14 @@
   "target": "Avenir Next",
   "size_scale": 1.0,
   "pages": {
-    "f01_f02_top_mm": 40,
-    "f03_top_mm": 10,
+    "brand_top_mm": 8,
+    "brand_height_mm": 9,
+    "brand_gap_mm": 2,
     "bottom_mm": 10
+  },
+  "brand": {
+    "logo_crop_bottom": 1,
+    "header_pt": 9
   },
   "prototype": {
     "file": null

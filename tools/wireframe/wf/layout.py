@@ -84,12 +84,24 @@ def placement(box,bounds,scale):
     return lambda point:(origin[0]+(point[0]-x0)*scale,origin[1]+(y1-point[1])*scale)
 
 
+def brand_box(pages=None):
+    """Brand header: logo on the left, project and order on the right, same line."""
+    pages=pages or {}
+    return Box(10,pages.get('brand_top_mm',8),190,pages.get('brand_height_mm',9))
+
+
+def content_top(pages=None):
+    brand=brand_box(pages)
+    return brand.top+brand.height+(pages or {}).get('brand_gap_mm',2)
+
+
 def sheet_boxes(sheet, measure, pages=None):
     pages=pages or {}
-    top=pages.get('f01_f02_top_mm',40)+2 if sheet=='01' else (10 if sheet=='02' else pages.get('f03_top_mm',10))
+    # Every sheet starts under the brand header (logo left, project right).
+    top=content_top(pages)
     bottom=PAGE[1]-pages.get('bottom_mm',10)
-    if not 0<=top<bottom<=PAGE[1] or (sheet=='01' and top<42):
-        raise ValueError('Rezerve Pages incompatibile cu formatul A4')
+    if not 0<=top<bottom<=PAGE[1]:
+        raise ValueError('Rezerve de pagină incompatibile cu formatul A4')
     area=Box(10,top,190,bottom-top)
     header=Zone('identity',measure('Identification',9),8,16)
     def view(name,minimum,maximum=230,grow=1):
