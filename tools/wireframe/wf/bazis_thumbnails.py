@@ -55,10 +55,11 @@ def open_database():
         isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
 
 
-def read_edge_textures(rows):
+def read_edge_and_profile_textures(rows):
     edges = [row for row in rows if row.get('kind') == 'edge' and row.get('code')]
-    if not edges:
-        return 0
+    profiles = [row for row in rows if row.get('kind') == 'profile_material' and row.get('code')]
+    if not edges and not profiles:
+        return 0, 0
     connection = open_database()
     count = 0
     try:
@@ -82,6 +83,23 @@ def read_edge_textures(rows):
             if matches and matches[0] and len(set(matches)) == 1:
                 row['textures'] = [matches[0].strip()]
                 count += 1
-        return count
+        profile_matches = {}
+        for code in sorted({row['code'] for row in profiles}):
+            cursor.execute('''SELECT M.ARTICLE, M.NAME_MAT, M.ID_M,
+                                     CASE WHEN M.HAS_TEXTURE=1 THEN T.NAME_TEXTURE ELSE NULL END
+                              FROM MATERIAL M LEFT JOIN PARAM_TEXTURE T ON T.ID_M=M.ID_M
+                              WHERE M.ARTICLE=?''', (code,))
+            for article, name, ident, filename in cursor.fetchall():
+                profile_matches.setdefault((article, name), set()).add((ident, filename))
+        profile_count = 0
+        for row in profiles:
+            matches = profile_matches.get((row['code'], row['name']), set())
+            if len(matches) != 1:
+                continue
+            _, filename = next(iter(matches))
+            if filename and filename.strip():
+                row['bazis_thumbnail'] = filename.strip()
+                profile_count += 1
+        return count, profile_count
     finally:
         connection.close()

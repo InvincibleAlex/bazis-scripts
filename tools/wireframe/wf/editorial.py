@@ -64,10 +64,23 @@ def measure_rows(section, rows, count, font, sizes, leading, style, full_visuals
     fonts=hardware_fonts or {}
     name_font=fonts.get('hardware_name',font) if section=='hardware' else font
     code_font=fonts.get('hardware_code',font) if section=='hardware' else font
-    boxes=columns(Box(10,0,190,1),count,style.get("gap",GAP))
+    gap = style.get('gap', GAP)
+    groups = [rows[i:i+count] for i in range(0, len(rows), count)]
+    if section == 'hardware' and rows:
+        number = len(groups)
+        base, remainder = divmod(len(rows), number)
+        groups = []
+        start = 0
+        for i in range(number):
+            end = start + base + (i < remainder)
+            groups.append(rows[start:end])
+            start = end
+        count = len(groups[0])
+    boxes = columns(Box(10,0,190,1),count,gap)
+    # Incomplete rows stay left-aligned so every card sits in the same column as the rows above.
+    cells = [box for group in groups for box in boxes[:len(group)]]
     items=[]
-    for i,row in enumerate(rows):
-        cell=boxes[i%count]
+    for row,cell in zip(rows,cells):
         image_width=min(15,cell.width*.32) if section=='hardware' else cell.width
         text_width=cell.width-image_width-2 if section=='hardware' else cell.width
         display=row.get('display') or {}
@@ -89,9 +102,15 @@ def measure_rows(section, rows, count, font, sizes, leading, style, full_visuals
         if section=='hardware' and not full_visuals and visual['status'] not in ('verified','candidate_preview'):
             h=max(h,len(wrap('Fără imagine',image_width,font,sizes['missing']))*leading['missing'])
         items.append((row,lines,cell,h))
-    return [(style['pad']+max((max if section=='hardware' else sum_pair)(
-                x[3],sum(leading[role] for _,role in x[1])) for x in items[i:i+count]),items[i:i+count])
-            for i in range(0,len(items),count)]
+    measured = []
+    start = 0
+    for group in groups:
+        batch = items[start:start + len(group)]
+        height = max((max if section == 'hardware' else sum_pair)(
+            item[3], sum(leading[role] for _, role in item[1])) for item in batch)
+        measured.append((style['pad'] + height, batch))
+        start += len(group)
+    return measured
 
 
 def sum_pair(a,b):
@@ -204,7 +223,11 @@ def plan(catalog,font,factor,min_iso=85,min_font=7.8,min_card=21,mode="editorial
         limit=min(len(rows),int((190+gap)/(max(min_card,style['card'])+gap)))
         if not limit:
             raise CapacityError(f'D09: nicio casetă disponibilă pentru {key}.')
-        preferred={'materials':4,'edges':3,'hardware':6}[key]
+        if key == 'hardware':
+            page[key] = measure_rows(key, rows, min(7, limit), font, sizes, leading, style,
+                                     full_visuals, hardware_fonts)
+            continue
+        preferred={'materials':4,'edges':3}[key]
         candidates=[measure_rows(key,rows,n,font,sizes,leading,style,full_visuals,hardware_fonts)
                     for n in range(1,limit+1)]
         # Preserve the reference density when layouts have equal height.
