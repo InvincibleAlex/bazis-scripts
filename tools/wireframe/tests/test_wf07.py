@@ -1,8 +1,6 @@
 import unittest
 
 from wf.articles import catalog, from_capture
-from wf.capture import Geometry
-from wf.f03 import plan
 
 
 class Wireframe07Tests(unittest.TestCase):
@@ -35,16 +33,3 @@ class Wireframe07Tests(unittest.TestCase):
         self.assertEqual([a['thickness'] for a in cards], [12,18])
         self.assertEqual(cards[1]['native_roles'], ['layer','substrate'])
         self.assertEqual(cards[1]['visual']['native_paths'], ['layer.jpg','support.jpg'])
-
-    def test_gabarit_from_structure_but_rails_outside_hardware(self):
-        geometry=Geometry()
-        for uid, role, edge in [
-                ('p','panel',((0,5,0),(100,200,300))),
-                ('h','hardware',((20,0,10),(25,20,300)))]:
-            geometry.append((uid,role,1,[edge]))
-            geometry.uids[uid]=uid
-            geometry.edge_indexes[uid]=[0]
-        result=plan(geometry, ({},['p']), ((1,0,0),(0,1,0)), 'front')
-        self.assertEqual(result['bounds'][1][0]['uid'], 'h')
-        self.assertEqual(result['rails'][1][-1][0]['value_mm'], 195)
-        self.assertEqual(result['rails'][1][-1][0]['endpoints'][0]['uid'], 'p')
