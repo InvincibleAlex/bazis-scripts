@@ -10,7 +10,7 @@
     var runId=process.pid+'-'+Date.now().toString(36)+'-'+crypto.randomBytes(8).toString('hex');
     var startupLog=path.join(os.tmpdir(),'PAIC-Wireframe-startup-'+runId+'.log');
     var consoleStarted=false, handedOff=false, exportStart=0, sourceContract=null;
-    function progress(message) { trace('PROGRES '+message); }
+    function progress(message, sheet) { trace('PROGRES '+(sheet||'General')+' | '+message); }
     function trace(step, reset) {
         if(!native) return;
         try {
@@ -468,7 +468,7 @@
                 Model.SelectionCount===0){
                 try {
                     var xmlStart=Date.now();
-                    progress('Citirea specifica\u021biei comerciale native');
+                    progress('Se genereaz\u0103 XML-ul (feronerie \u0219i profile din tot modelul)','F1');
                     // A saved-file hash does not identify unsaved edits in the live model.
                     Action.MakeXMLSpecification(specification);
                     var xml=fs.readFileSync(specification);
@@ -477,11 +477,20 @@
                     payload.commercial_xml_sha256=crypto.createHash('sha256').update(xml).digest('hex');
                     payload.native_timings_ms.commercial_xml=Date.now()-xmlStart;
                     args=args.concat(['--commercial-xml',specification]);
+                    progress('XML generat \u00een '+((Date.now()-xmlStart)/1000).toFixed(2)+' s ('+
+                        Math.round(xml.length/1024)+' KB)','F1');
                 } catch(error){
                     payload.commercial_xml_error=String(error.message||error);
+                    progress('XML-ul nu a putut fi generat: '+payload.commercial_xml_error+
+                        ' Continui f\u0103r\u0103 cantit\u0103\u021bile din XML.','F1');
                 }
             } else {
                 payload.commercial_xml_error='Specifica\u021bie nativ\u0103 indisponibil\u0103 sau selec\u021bie activ\u0103.';
+                progress('XML s\u0103rit: '+
+                    (typeof Action==='undefined' || typeof Action.MakeXMLSpecification!=='function' ?
+                        'BAZIS-ul acesta nu poate exporta XML.' :
+                        'ai '+Model.SelectionCount+' obiecte selectate, deselecteaz\u0103 tot ca s\u0103 ai cantit\u0103\u021bile.')+
+                    ' Continui f\u0103r\u0103 cantit\u0103\u021bile din XML.','F1');
             }
             var local=process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData','Local');
             var cacheKey=crypto.createHash('sha256').update(textures.toLowerCase()).digest('hex').slice(0,20);
