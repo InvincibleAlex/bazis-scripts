@@ -8,6 +8,7 @@ from time import perf_counter, time
 from contextlib import nullcontext
 import json
 import os
+import re
 import sys
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -33,8 +34,43 @@ def console_event(message):
             pass
 
 
-def progress(message):
-    console_event('PROGRES '+message)
+SHEET_PREFIX=re.compile(r'^(F0\d):\s*(.*)$',re.S)
+SHEET_SUFFIX=re.compile(r'^(Generarea planșei)\s+(F0\d)$')
+
+
+def progress(message, sheet=None):
+    """Console line '<sheet> | <text>', shown as 'HH:MM:SS | F1 | text'. Sheet: General, F1, F2, F3."""
+    if sheet is None:
+        if m:=SHEET_PREFIX.match(message):
+            sheet,message=m[1],m[2]
+        elif m:=SHEET_SUFFIX.match(message):
+            message,sheet=m[1],m[2]
+        else:
+            sheet='General'
+    sheet=re.sub(r'^F0(\d)$',r'F\1',sheet)
+    console_event(f'PROGRES {sheet} | {message}')
+
+
+def names(rows, key='name'):
+    shown=', '.join(r.get(key) or r.get('code') or '?' for r in rows[:3])
+    return shown+(' …' if len(rows)>3 else '')
+
+
+def commercial_summary(evidence):
+    """Short outcome of the XML / model match, shown on the F01 lines."""
+    rec=evidence.get('commercial_reconciliation') or {}
+    rows=evidence.get('rows') or []
+    hardware=[r for r in rows if r.get('kind')=='commercial']
+    linked=sum(1 for r in hardware if r.get('native_refs'))
+    profiles=sum(1 for r in rows if r.get('kind')=='profile_material' and r.get('document'))
+    lines=[f'În XML: {len(hardware)} articole de feronerie ({linked} găsite și în model), {profiles} profile']
+    native_only=rec.get('native_only') or []
+    if native_only:
+        lines.append(f'{len(native_only)} articole sunt în model, dar nu în XML, deci nu apar pe F1: {names(native_only)}')
+    incomplete=rec.get('incomplete_xml') or []
+    if incomplete:
+        lines.append(f'{len(incomplete)} articole din XML fără unitate (buc./set) sau cantitate: {names(incomplete)}')
+    return lines
 
 
 def main():
@@ -105,7 +141,7 @@ def main():
     phase_start=perf_counter()
     evidence=None
     if '01' in a.sheets:
-        progress('Procesarea materialelor, canturilor și feroneriei')
+        progress('Procesarea materialelor, canturilor și feroneriei','F01')
         evidence=payload.get('article_evidence')
         if evidence is None and source.get('surface_contract'):
             evidence=from_capture(payload)
@@ -116,19 +152,23 @@ def main():
             xml=a.commercial_xml.read_bytes()
             if sha256(xml).hexdigest()!=payload['commercial_xml_sha256']:
                 raise ValueError('Amprenta specificației comerciale native diferă de captură.')
+            progress('Se citește XML-ul (feronerie și profile, cu cantitățile pe corpuri)','F01')
             try:
-                progress('F01: căutarea miniaturilor după ID în baza BAZIS')
+                progress('Se caută pozele feroneriei în baza BAZIS','F01')
                 lookup_start=perf_counter()
                 thumbnails=read_hardware_textures(xml)
-                progress(f'F01: {len(thumbnails)} asocieri în baza BAZIS, {perf_counter()-lookup_start:.2f} s')
+                progress(f'{len(thumbnails)} poze găsite în baza BAZIS ({perf_counter()-lookup_start:.2f} s)','F01')
             except Exception:
-                progress('Miniaturile din baza BAZIS nu au putut fi citite.')
+                progress('Pozele din baza BAZIS nu au putut fi citite','F01')
                 thumbnails={}
             evidence=apply_commercial_specification(evidence,xml,payload['commercial_xml_sha256'],
                                                     thumbnails=thumbnails)
+            for line in commercial_summary(evidence):
+                progress(line,'F01')
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
-        progress('Identificarea resurselor vizuale')
+            progress('Fără XML: feroneria vine doar din model, fără cantități','F01')
+        progress('Identificarea resurselor vizuale','F01')
     library=None
     library_stats=None
     catalog_data=json.loads(a.f01_catalog_index.read_bytes()) if a.f01_catalog_index else None
@@ -164,7 +204,7 @@ def main():
                     stage.write_bytes(a.library_index.read_bytes())
                     stage.replace(a.publish_local_cache)
             except OSError:
-                progress('Indexul local de reutilizare nu a putut fi actualizat')
+                progress('Indexul local de reutilizare nu a putut fi actualizat','F01')
     articles=catalog(evidence,a.texture_root,combine_panel_roles=True,library=library) if evidence is not None and '01' in a.sheets else None
     if articles is not None:
         if a.f01_catalog_index:
@@ -173,8 +213,8 @@ def main():
         articles['titles']={'hardware':hardware_title(articles)}
         hardware=articles['sections']['hardware']
         with_photo=sum(row['visual'].get('method')=='bazis_material_id_texture' for row in hardware)
-        progress(f'F01: {len(hardware)} rânduri de feronerie, {with_photo} cu miniatură din baza BAZIS')
-    progress('Randare planșe: '+', '.join('F'+sheet for sheet in a.sheets))
+        progress(f'{len(hardware)} rânduri de feronerie, {with_photo} cu poză din baza BAZIS','F01')
+    progress('Randare planșe: '+', '.join(f'F{int(sheet)}' for sheet in a.sheets))
     if a.candidate_textures:
         preview=json.loads(a.candidate_textures.read_bytes())
         if articles is None or preview['capture_sha256']!=hashlib.sha256(raw).hexdigest():
@@ -213,7 +253,7 @@ def main():
                         with inventory_path.open('x',encoding='utf8') as report:
                             json.dump(dict(source=source,articles=public_report(articles)),report,
                                       ensure_ascii=False,indent=2)
-                        progress('Inventarul F01 reținut: '+str(inventory_path))
+                        progress('Inventar reținut: '+str(inventory_path),'F01')
                     except OSError:
                         pass
                 raise

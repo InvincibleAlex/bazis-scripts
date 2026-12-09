@@ -16,7 +16,7 @@ $phases = [ordered]@{
     'Inițializarea exportului' = 5
     'Colectarea geometriei' = 10
     'Capturarea imaginii F02' = 22
-    'Citirea specificației' = 30
+    'Se generează XML-ul' = 30
     'Captură încheiată' = 40
     'Renderer pornit' = 45
     'Validarea inventarului' = 50
@@ -47,15 +47,18 @@ function Show-Loading {
 }
 function Write-ProgressLine([string]$message, [string]$stamp = '', [ConsoleColor]$color = 'Gray') {
     Clear-Loading
+    # Line format from JS/Python: '<General|F1|F2|F3> | text'. Older lines have no tag.
+    if ($message -match '^(General|F\d) \| (.*)$') { $sheet = $Matches[1]; $text = $Matches[2] }
+    else { $sheet = 'General'; $text = $message }
     foreach ($phase in $phases.Keys) {
-        if ($message.StartsWith($phase)) { $script:percent = [Math]::Max($script:percent,$phases[$phase]); break }
+        if ($text.StartsWith($phase)) { $script:percent = [Math]::Max($script:percent,$phases[$phase]); break }
     }
     $parsed = [DateTimeOffset]::MinValue
     if ([DateTimeOffset]::TryParse($stamp,[ref]$parsed)) {
         $when = $parsed.ToLocalTime().ToString('HH:mm:ss')
     } else { $when = Get-Date -Format 'HH:mm:ss' }
-    if ($message.StartsWith('Eroare')) { $color = 'Red' }
-    Write-Host ("{0} | {1}" -f $when,$message) -ForegroundColor $color
+    if ($text.StartsWith('Eroare')) { $color = 'Red' }
+    Write-Host ("{0} | {1} | {2}" -f $when,$sheet.PadRight(7),$text) -ForegroundColor $color
 }
 function Quote-Argument([string]$value) {
     '"' + (($value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
