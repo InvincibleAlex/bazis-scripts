@@ -273,7 +273,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         shared_frame=bool(sheet=='02' and f02 and iso_reference and
                           tuple(iso_reference['projected_bounds_mm'])==tuple(projected['iso'][0]))
         if shared_frame:
-            slots['iso']=Box(**iso_reference['slot'])
+            # Same size as on F1, but centred on the F2 drawing area (F1 sits above its lists).
             scale=iso_reference['scale_mm_per_mm']
         if sheet=='03':
             scale=common_scale(scale)
@@ -325,7 +325,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                        'visibility':segments.diagnostic,'slot':asdict(slots[key]),
                        'paper_corners_mm':[to_page((bounds[0],bounds[3])),to_page((bounds[2],bounds[1]))]}
             if sheet=='02' and f02:
-                draw[key]['framing_reference']='F01 exact common frame' if shared_frame else 'same camera; independent fit'
+                draw[key]['framing_reference']='F01 scale, centred on F02' if shared_frame else 'same camera; independent fit'
             if sheet=='03':
                 region=boxes[key]
                 draw[key]['annotations']=annotate(c,dimension_plans[key],cameras[key],segments,to_page,
