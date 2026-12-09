@@ -348,15 +348,10 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         projection_seconds=perf_counter()-started
         layout_start=perf_counter()
         if sheet=='03':
-            from wf.dimensioning import dimension_groups
-            from wf.f03 import annotate, plan, common_scale, measure_envelope
-            groups=dimension_groups(objects)
-            dimension_plans={key:plan(objects,groups,cameras[key],key,physical_envelope=True)
-                             for key in keys}
-            reservations={key:measure_envelope(dimension_plans[key]['rails'],font,fonts['medium'])
-                          for key in keys}
-            for key in keys:
-                dimension_plans[key]['reserve']=reservations[key]
+            # Dimensions as on the Export Cote 'Vederi — modul' page: chain + overall, below and left.
+            from wf import cote_views
+            cote_views.cote()
+            reservations={key:cote_views.RESERVE for key in keys}
             boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
         bounds_by_view={key:value[0] for key,value in projected.items()}
         if sheet=='02' and f02:
@@ -367,17 +362,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                         if sheet=='03' else boxes[key].inset(2)) for key in keys}
             scale=fit(slots,bounds_by_view) if keys else None
         if sheet=='03':
-            scale=common_scale(scale)
-            planned_annotations={}
-            for key,(bounds,segments) in projected.items():
-                planned_annotations[key]=annotate(
-                    c,dimension_plans[key],cameras[key],segments,placement(slots[key],bounds,scale),
-                    boxes[key],font,py,label_font=fonts['medium'],dry=True)
-            unplaced=[f"{key}: {row['scope']} ({row.get('display', '')}) — {row['reason']}"
-                      for key,report in planned_annotations.items() for row in report['deferred']
-                      if row['priority']=='mandatory']
-            if unplaced:
-                raise ValueError('F03: cote obligatorii fără loc pe A4 la scara comună: '+ '; '.join(unplaced))
+            scale=cote_views.common_scale(scale)
+
         if sheet=='01' and catalogs:
             x0,y0,x1,y1=projected['iso'][0]
             if max(x1-x0,y1-y0)*scale < f01.get('min_iso_draw_mm',50):
@@ -424,8 +410,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 text(label,caption,caption_leading*.75,8.5,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
-                draw[key]['annotations']=annotate(c,dimension_plans[key],cameras[key],segments,to_page,
-                                                  region,font,py,label_font=fonts['medium'])
+                draw[key]['annotations']=cote_views.annotate(c,segments,bounds,to_page,scale,py)
                 label=Box(region.x,region.top+region.height-2,region.width,2)
                 text(CAPTIONS[key],label,0,8,right=True,role='medium')
                 rule(region)
