@@ -24,16 +24,16 @@ def settings():
 
 
 class BrandHeaderTests(unittest.TestCase):
-    """Logo on the left, project / order on the right, on every page, no Pages padding."""
+    """Logo centred, project / order on the left, on every page, no Pages padding."""
 
     def test_header_text_from_bazis_order(self):
         day = datetime(2026, 11, 20)
         self.assertEqual(project_header({'order': {'name': 'Bucătărie Albinet', 'code': '118'}}, day),
-                         'Proiect Bucătărie Albinet · Comandă 118 · 20.11.2026')
-        self.assertEqual(project_header({'order': {'name': '', 'code': '118'}}, day), 'Comandă 118 · 20.11.2026')
-        self.assertEqual(project_header({}, day), '20.11.2026')
+                         'Proiect 118/20.11.2026')
+        self.assertEqual(project_header({'order': {'name': 'Albinet', 'code': ''}}, day), 'Proiect Albinet/20.11.2026')
+        self.assertEqual(project_header({}, day), 'Proiect 20.11.2026')
 
-    def test_every_page_has_logo_left_and_project_right(self):
+    def test_every_page_has_logo_centred_and_project_left(self):
         source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
         with TemporaryDirectory() as tmp:
             logo = Path(tmp) / 'logo.png'
@@ -46,7 +46,8 @@ class BrandHeaderTests(unittest.TestCase):
         area = brand_box(settings()['pages'])
         for key, page in report.items():
             boxes = page['boxes']
-            self.assertEqual(boxes['logo']['x'], 10)
+            # Logo centred left-right on the sheet.
+            self.assertAlmostEqual(boxes['logo']['x'] + boxes['logo']['width'] / 2, 105)
             self.assertAlmostEqual(boxes['logo']['height'], area.height)
             self.assertAlmostEqual(boxes['logo']['width'], area.height * 2)
             self.assertEqual(boxes['identity']['top'], content_top(settings()['pages']))

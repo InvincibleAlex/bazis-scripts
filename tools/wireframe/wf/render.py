@@ -239,22 +239,23 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         cap=getattr(face,'capHeight',700) or 700
         return cap/1000*size*text_scale/mm
     def draw_brand():
-        """Logo on the left and project / order on the right, on the same line."""
+        """Logo centred on the sheet, project / order on the left, on the same line."""
         area=brand_box(settings.get('pages',{}))
         logo_box=None
         if logo:
             reader,ratio=logo
             width=area.height*ratio
-            c.drawImage(reader,area.x*mm,py(area.top+area.height),width=width*mm,height=area.height*mm,
+            logo_box=Box(area.x+(area.width-width)/2,area.top,width,area.height)
+            c.drawImage(reader,logo_box.x*mm,py(area.top+area.height),width=width*mm,height=area.height*mm,
                         mask='auto')
-            logo_box=Box(area.x,area.top,width,area.height)
         label=brand.get('project') or ''
         if label:
             size=brand_settings.get('header_pt',9)
-            free=area.width-(logo_box.width+4 if logo_box else 0)
+            # The text may use the space left of the logo; without a logo, the whole line.
+            free=(logo_box.x-area.x-4) if logo_box else area.width
             # Text is centred vertically on the middle of the logo.
-            text(fitted(label,free,size),Box(area.x+area.width-free,area.top,free,area.height),
-                 area.height/2+cap_height(size)/2,size,right=True)
+            text(fitted(label,free,size),Box(area.x,area.top,free,area.height),
+                 area.height/2+cap_height(size)/2,size)
         return {'brand':asdict(area),**({'logo':asdict(logo_box)} if logo_box else {})}
     def identity_line(info,title):
         """Rule, model name (BAZIS article) on the left and sheet title on the right."""
