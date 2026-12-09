@@ -156,6 +156,15 @@
             nativeFlag(obj,'IsFastener')===false) return 'assembly';
         return 'unclassified';
     }
+    function isProfileContainer(obj) {
+        var count=readNative(obj,'Count');
+        if(!Number.isInteger(count) || count<1 || count>100000) return false;
+        var children=readNative(obj,'Objects')||obj;
+        for(var i=0;i<count;i++){
+            if(!children[i] || role(children[i])!=='profile') return false;
+        }
+        return true;
+    }
     function inspectUnclassified(obj,visible) {
         var count=readNative(obj,'Count'), edgeCount=readNative(obj,'EdgesCount');
         var diagnostic={uid:obj.UID,name:String(readNative(obj,'Name')||''),
@@ -344,6 +353,7 @@
         var next=pending.pop(),obj=next.object;
         if(objects.length>=100000 || !obj) throw Error('Inventar nativ incomplet.');
         var kind=next.parent===null?'assembly':role(obj);
+        if(kind==='hardware' && isProfileContainer(obj)) kind='assembly';
         var visible=next.visible && obj.Visible!==false;
         var fallback=kind==='unclassified'?inspectUnclassified(obj,visible):null;
         if(fallback) kind=fallback.role;
@@ -415,6 +425,12 @@
        crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex')!==modelHash)
         throw Error('Contextul activ sau fi\u0219ierul surs\u0103 s-a schimbat.');
     var article=typeof Article!=='undefined' && Article;
+    // Order fields shown in the page header (same source as Export Cote).
+    function nativeOrder(item){
+        function field(key){ try { var v=item && item[key]; return v==null?'':String(v).trim(); } catch(error) { return ''; } }
+        return {name:field('OrderName'),code:field('OrderCode')};
+    }
+
     function methodState(object,key){
         try { return object && typeof object[key]==='function' ? 'exposed' : 'not_exposed'; }
         catch(error) { return 'inaccessible'; }
@@ -427,7 +443,7 @@
         native_timings_ms:{inventory_total:Date.now()-captureStart,surfaces:surfaceMs,appearance:appearanceMs,dialogs:dialogMs},
         source:{identity:filename,label:String(article && article.Name || path.basename(filename,path.extname(filename))),build:'BAZIS native / Node '+process.version,
             mode:'native_validation_read_only',surface_contract:'paic.wireframe.surface/1',scope:'whole_model',configuration:'necunoscut\u0103',
-            sha256:modelHash,
+            sha256:modelHash,order:nativeOrder(article),
             fingerprint_kind:'saved_b3d_only'}};
     sourceContract=payload.source;
     trace('contract surs\u0103 '+JSON.stringify({scope:sourceContract.scope,configuration:sourceContract.configuration}));
@@ -437,6 +453,13 @@
     }
     nativeStage='randare \u0219i publicare';
     var args=[output,'--diagnostic',output+'.wf.json','--native-fonts','--sheets'].concat(sheets);
+    try {
+        var brandConfig=JSON.parse(fs.readFileSync(path.join(root,'native_config.json'),'utf8'));
+        if(typeof brandConfig.logo==='string' && brandConfig.logo && !path.isAbsolute(brandConfig.logo) &&
+           brandConfig.logo.split(/[\\/]/).indexOf('..')===-1)
+            args=args.concat(['--logo',path.join(commonRoot,brandConfig.logo)]);
+    } catch(error) { progress('Logo-ul din native_config.json nu a putut fi citit: '+error.message); }
+
     var visualArgs=[];
     if(sheets.indexOf('01')!==-1){
         var cfg=JSON.parse(fs.readFileSync(path.join(root,'native_config.json'),'utf8'));

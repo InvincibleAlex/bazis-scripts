@@ -1,0 +1,70 @@
+import json
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from PIL import Image
+from pypdf import PdfReader
+from render_wireframe import project_header
+from test_wf02 import box, capture
+from test_wf08 import big
+from wf.capture import normalize
+from wf.layout import brand_box, content_top
+from wf.render import render
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def settings():
+    data = json.loads((ROOT / 'resources/typography.json').read_bytes())
+    data['f01']['type_profile'] = data['f01']['type_profiles']['A']
+    data['f01']['layout'] = 'compact'
+    return data
+
+
+class BrandHeaderTests(unittest.TestCase):
+    """Logo on the left, project / order on the right, on every page, no Pages padding."""
+
+    def test_header_text_from_bazis_order(self):
+        day = datetime(2026, 11, 20)
+        self.assertEqual(project_header({'order': {'name': 'Bucătărie Albinet', 'code': '118'}}, day),
+                         'Proiect Bucătărie Albinet · Comandă 118 · 20.11.2026')
+        self.assertEqual(project_header({'order': {'name': '', 'code': '118'}}, day), 'Comandă 118 · 20.11.2026')
+        self.assertEqual(project_header({}, day), '20.11.2026')
+
+    def test_every_page_has_logo_left_and_project_right(self):
+        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
+        with TemporaryDirectory() as tmp:
+            logo = Path(tmp) / 'logo.png'
+            Image.new('RGBA', (400, 200), (0, 0, 0, 255)).save(logo)
+            path = Path(tmp) / 'antet.pdf'
+            report = render(path, source, geo, ['01', '03'], settings(), ROOT, articles=big(),
+                            brand={'logo': logo, 'project': 'Proiect Test · Comanda 7 · 09.12.2026'})
+            texts = [page.extract_text() for page in PdfReader(path).pages]
+        self.assertEqual(len(texts), len(report))
+        area = brand_box(settings()['pages'])
+        for key, page in report.items():
+            boxes = page['boxes']
+            self.assertEqual(boxes['logo']['x'], 10)
+            self.assertAlmostEqual(boxes['logo']['height'], area.height)
+            self.assertAlmostEqual(boxes['logo']['width'], area.height * 2)
+            self.assertEqual(boxes['identity']['top'], content_top(settings()['pages']))
+        for text in texts:
+            self.assertIn('Proiect Test · Comanda 7 · 09.12.2026', text)
+        # The large Pages reservation is gone: F1 starts right under the header.
+        self.assertLess(report['01']['boxes']['identity']['top'], 25)
+
+    def test_missing_logo_keeps_project_text(self):
+        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fara-logo.pdf'
+            report = render(path, source, geo, ['03'], settings(), ROOT,
+                            brand={'project': 'Proiect Fara Logo'})
+            text = PdfReader(path).pages[0].extract_text()
+        self.assertNotIn('logo', report['03']['boxes'])
+        self.assertIn('Proiect Fara Logo', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

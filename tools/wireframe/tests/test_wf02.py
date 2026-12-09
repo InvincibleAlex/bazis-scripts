@@ -7,7 +7,7 @@ import unittest
 
 from pypdf import PdfReader
 from wf.capture import normalize,SCHEMA,frame_info
-from wf.layout import Box,Zone,fit,stack,placement,sheet_boxes
+from wf.layout import Box,Zone,fit,stack,placement,sheet_boxes,content_top
 from wf.projection import project,views
 from wf.render import render
 
@@ -66,8 +66,8 @@ class LayoutTests(unittest.TestCase):
     def test_pages_reservation_and_no_extra_page_footer(self):
         for sheet in ('01','02','03'):
             boxes=sheet_boxes(sheet,lambda label,size:4)
-            # Only F1 keeps the 40 mm Pages reservation; F2 and F3 start at 10 mm.
-            minimum=40 if sheet=='01' else 10
+            # Every sheet starts right under the brand header (logo + project), no Pages reservation.
+            minimum=content_top()
             for box_ in boxes.values():
                 self.assertGreaterEqual(box_.top,minimum)
                 self.assertLessEqual(box_.top+box_.height,287+1e-8)

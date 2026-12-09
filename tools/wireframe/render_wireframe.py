@@ -24,6 +24,16 @@ from wf.articles import (catalog, from_capture, public_report, apply_candidate_p
                          apply_commercial_specification, hardware_title)
 
 
+def project_header(source, today=None):
+    """Header text from the BAZIS order fields: project, order and export date."""
+    order=source.get('order') if isinstance(source.get('order'),dict) else {}
+    name=str(order.get('name') or '').strip()
+    code=str(order.get('code') or '').strip()
+    parts=[f'Proiect {name}' if name else '',f'Comandă {code}' if code else '',
+           (today or datetime.now()).strftime('%d.%m.%Y')]
+    return ' · '.join(part for part in parts if part)
+
+
 def console_event(message):
     log=os.environ.get('PAIC_WF_PROGRESS')
     if log:
@@ -94,6 +104,7 @@ def main():
     p.add_argument('--library-share',default=os.environ.get('PAIC_WF_LIBRARY_SHARE'))
     p.add_argument('--publish-local-cache',type=Path)
     p.add_argument('--f01-editorial-register',type=Path)
+    p.add_argument('--logo',type=Path,help='Logo PNG/JPG pentru antetul paginilor')
     a=p.parse_args()
     if a.f01_editorial_register and ('01' not in a.sheets or not a.library_index):
         p.error('Registrul editorial necesită o rulare F01 cu index vizual')
@@ -133,6 +144,11 @@ def main():
     phase_start=perf_counter()
     source,objects=normalize(payload,picture_only=bool(a.native_picture and a.sheets==['02']))
     normalization=perf_counter()-phase_start
+    logo=a.logo if a.logo and a.logo.is_file() else None
+    if a.logo and not logo:
+        progress(f'Logo-ul nu a fost găsit ({a.logo}); antetul apare fără logo')
+    brand=dict(logo=logo,project=project_header(source))
+    progress('Antet: '+brand['project'])
     phase_start=perf_counter()
     evidence=None
     if '01' in a.sheets:
@@ -236,7 +252,7 @@ def main():
                 sink.write(json.dumps([sheet,view,segment,category,refs],separators=(',',':'))+'\n')
             try:
                 box_report=render(candidate,source,objects,a.sheets,config,ROOT,a.debug_boxes,trace if sink else None,articles,f02,
-                                  progress=progress,native_picture=picture)
+                                  progress=progress,native_picture=picture,brand=brand)
             except CapacityError:
                 if a.diagnostic and articles is not None:
                     run=payload.get('run_id')

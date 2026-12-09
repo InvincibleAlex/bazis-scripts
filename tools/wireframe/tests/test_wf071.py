@@ -5,7 +5,7 @@ import unittest
 from PIL import Image
 from wf.articles import apply_commercial_specification, catalog, hardware_title
 from wf.editorial import raster_image
-from wf.layout import sheet_boxes
+from wf.layout import sheet_boxes, content_top
 
 
 class Wireframe071Tests(unittest.TestCase):
@@ -44,5 +44,5 @@ class Wireframe071Tests(unittest.TestCase):
             layout=sheet_boxes(sheet,lambda *_:4,{'bottom_mm':14})
             self.assertNotIn('footer',layout)
             self.assertLessEqual(max(b.top+b.height for b in layout.values()),283)
-            # Only F1 keeps the 40 mm Pages reservation.
-            self.assertGreaterEqual(layout['identity'].top,40 if sheet=='01' else 10)
+            # The identity line sits right under the brand header on every sheet.
+            self.assertEqual(layout['identity'].top,content_top())
