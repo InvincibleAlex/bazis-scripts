@@ -11,7 +11,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
-from wf.layout import PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot
+from wf.layout import PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot, fit_material_views
 from wf.projection import views, project
 from wf import editorial
 
@@ -240,7 +240,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         elif sheet=='03':
             keys=tuple(CAPTIONS)
         else:
-            keys=('iso',) if f02 else ()
+            keys=('iso','front') if f02 else ()
             if not f02 and not native_picture:
                 text('Casetă pregătită — materialitate neimplementată',boxes['fill'],9)
         started=perf_counter()
@@ -262,19 +262,14 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             for key in keys:
                 dimension_plans[key]['reserve']=reservations[key]
             boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
-        slots={}
-        for key in keys:
-            box=boxes['fill' if sheet=='02' else key]
-            # Reserve paper space for future chain and construction dimensions.
-            slots[key]=(annotation_slot(box,reservations.get(key,(13,4,11,10)))
-                        if sheet=='03' else box.inset(2))
-        scale=fit(slots,{key:value[0] for key,value in projected.items()}) if keys else None
-        iso_reference=report.get('01',{}).get('projections',{}).get('iso')
-        shared_frame=bool(sheet=='02' and f02 and iso_reference and
-                          tuple(iso_reference['projected_bounds_mm'])==tuple(projected['iso'][0]))
-        if shared_frame:
-            # Same size as on F1, but centred on the F2 drawing area (F1 sits above its lists).
-            scale=iso_reference['scale_mm_per_mm']
+        bounds_by_view={key:value[0] for key,value in projected.items()}
+        if sheet=='02' and f02:
+            caption_leading=measure('Caption',8.5)
+            slots,scale=fit_material_views(boxes['fill'].inset(2),bounds_by_view,caption_leading+1)
+        else:
+            slots={key:(annotation_slot(boxes[key],reservations.get(key,(13,4,11,10)))
+                        if sheet=='03' else boxes[key].inset(2)) for key in keys}
+            scale=fit(slots,bounds_by_view) if keys else None
         if sheet=='03':
             scale=common_scale(scale)
             planned_annotations={}
@@ -325,7 +320,12 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                        'visibility':segments.diagnostic,'slot':asdict(slots[key]),
                        'paper_corners_mm':[to_page((bounds[0],bounds[3])),to_page((bounds[2],bounds[1]))]}
             if sheet=='02' and f02:
-                draw[key]['framing_reference']='F01 scale, centred on F02' if shared_frame else 'same camera; independent fit'
+                draw[key]['framing_reference']='common F02 scale for both views'
+                draw[key]['camera_basis']=sheet_cameras[key]
+                label='Vedere izometrică / Materialitate' if key=='iso' else 'Vedere din față / Materialitate'
+                right,bottom=draw[key]['paper_corners_mm'][1]
+                caption=Box(boxes['fill'].x,bottom+1,right-boxes['fill'].x,caption_leading)
+                text(label,caption,caption_leading*.75,8.5,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
                 draw[key]['annotations']=annotate(c,dimension_plans[key],cameras[key],segments,to_page,
@@ -351,12 +351,11 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 for i,cell in enumerate(columns(area,count,3),1):
                     cells[f'{name}.{i}']=cell
         elif sheet=='02':
-            text('Vedere izometrică / Materialitate' if native_picture else
-                 'Vedere izometrică / Materialitate' if f02 else 'Vedere izometrică / Texturat',
-                 boxes['caption'],4,8.5,right=True,role='medium')
-            if native_picture:
+            if native_picture and not f02:
                 data,provenance=native_picture
-                slot=boxes['fill'].inset(2)
+                leading=measure('Caption',8.5)
+                area=boxes['fill'].inset(2)
+                slot=Box(area.x,area.top,area.width,area.height-leading-1)
                 f01_bounds=report.get('01',{}).get('projections',{}).get('iso',{}).get('paper_corners_mm')
                 px,py0,px1,py1=provenance['content_pixels']
                 x0,y0,x1,y1=provenance['crop_pixels']
@@ -371,6 +370,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 left=max(slot.x,min(slot.x+slot.width-w,slot.x+slot.width/2-(px+px1)*w/(2*rw)))
                 top=max(slot.top,min(slot.top+slot.height-h,slot.top+slot.height/2-(py0+py1)*h/(2*rh)))
                 c.drawImage(image,left*mm,py(top+h),width=w*mm,height=h*mm)
+                caption=Box(slot.x,top+h+1,left+w-slot.x,leading)
+                text('Vedere izometrică / Materialitate',caption,leading*.75,8.5,right=True,role='medium')
                 pixels=image.getSize()
                 effective=[pixels[0]*25.4/w,pixels[1]*25.4/h]
                 draw['iso']=dict(provenance,printed_mm=[w,h],

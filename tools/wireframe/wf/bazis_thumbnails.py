@@ -14,18 +14,7 @@ def read_hardware_textures(xml):
     if not ids:
         return {}
 
-    configured=os.environ.get('PAIC_WF_MATERIAL_READER')
-    if not configured and os.environ.get('PAIC_ROOT'):
-        configured=Path(os.environ['PAIC_ROOT'])/'Scripts/Export Tabele/tools/read_material_designations.py'
-    if not configured:
-        raise RuntimeError('Configurează cititorul de materiale BAZIS.')
-    reader=runpy.run_path(str(configured))
-    import firebirdsql
-    from firebirdsql.consts import ISOLATION_LEVEL_READ_COMMITED_RO
-    config=json.loads((reader['ROOT']/'runtime.json').read_text(encoding='utf-8-sig'))['database']
-    connection=firebirdsql.connect(host=config['server'],port=config['port'],database=config['database'],
-        user=config.get('user','SYSDBA'),password=reader['password'](),charset='UTF8',timeout=5,
-        isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
+    connection=open_database()
     matches={}
     try:
         cursor=connection.cursor()
@@ -49,3 +38,50 @@ def read_hardware_textures(xml):
     finally:
         connection.close()
     return {key:next(iter(paths)) for key,paths in matches.items() if len(paths)==1}
+
+
+def open_database():
+    configured=os.environ.get('PAIC_WF_MATERIAL_READER')
+    if not configured and os.environ.get('PAIC_ROOT'):
+        configured=Path(os.environ['PAIC_ROOT'])/'Scripts/Export Tabele/tools/read_material_designations.py'
+    if not configured:
+        raise RuntimeError('Configurează cititorul de materiale BAZIS.')
+    reader=runpy.run_path(str(configured))
+    import firebirdsql
+    from firebirdsql.consts import ISOLATION_LEVEL_READ_COMMITED_RO
+    config=json.loads((reader['ROOT']/'runtime.json').read_text(encoding='utf-8-sig'))['database']
+    return firebirdsql.connect(host=config['server'],port=config['port'],database=config['database'],
+        user=config.get('user','SYSDBA'),password=reader['password'](),charset='UTF8',timeout=5,
+        isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
+
+
+def read_edge_textures(rows):
+    edges = [row for row in rows if row.get('kind') == 'edge' and row.get('code')]
+    if not edges:
+        return 0
+    connection = open_database()
+    count = 0
+    try:
+        cursor = connection.cursor()
+        cursor.execute('SELECT MON$READ_ONLY FROM MON$TRANSACTIONS WHERE MON$TRANSACTION_ID=CURRENT_TRANSACTION')
+        if cursor.fetchone() != (1,):
+            raise RuntimeError('BAZIS transaction is not read-only')
+        by_code = {}
+        for code in sorted({row['code'] for row in edges}):
+            cursor.execute('''SELECT M.ARTICLE, M.NAME_MAT, A.THICKNESS, A.LABEL_EDGE,
+                                     CASE WHEN M.HAS_TEXTURE=1 THEN T.NAME_TEXTURE ELSE NULL END
+                              FROM MATERIAL M JOIN MATERIAL_ADVANCE A ON A.ID_M=M.ID_M
+                              LEFT JOIN PARAM_TEXTURE T ON T.ID_M=M.ID_M
+                              WHERE M.ARTICLE=?''', (code,))
+            by_code[code] = cursor.fetchall()
+        for row in edges:
+            sign = next(iter(row.get('variant') or ()), None)
+            matches = [filename for code, name, thickness, label, filename in by_code[row['code']]
+                       if code == row['code'] and name == row['name'] and thickness == row.get('thickness')
+                       and (not sign or sign == label)]
+            if matches and matches[0] and len(set(matches)) == 1:
+                row['textures'] = [matches[0].strip()]
+                count += 1
+        return count
+    finally:
+        connection.close()

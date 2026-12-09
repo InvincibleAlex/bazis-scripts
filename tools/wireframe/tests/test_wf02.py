@@ -66,7 +66,8 @@ class LayoutTests(unittest.TestCase):
     def test_pages_reservation_and_no_extra_page_footer(self):
         for sheet in ('01','02','03'):
             boxes=sheet_boxes(sheet,lambda label,size:4)
-            minimum=40 if sheet in ('01','02') else 10
+            # Only F1 keeps the 40 mm Pages reservation; F2 and F3 start at 10 mm.
+            minimum=40 if sheet=='01' else 10
             for box_ in boxes.values():
                 self.assertGreaterEqual(box_.top,minimum)
                 self.assertLessEqual(box_.top+box_.height,287+1e-8)

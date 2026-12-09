@@ -163,6 +163,13 @@ def main():
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
             progress('Fără XML: feroneria vine doar din model, fără cantități','F01')
+        if evidence is not None:
+            from wf.bazis_thumbnails import read_edge_textures
+            try:
+                edge_count = read_edge_textures(evidence['rows'])
+                progress(f'{edge_count} asocieri de textura pentru canturi in baza BAZIS','F01')
+            except Exception as exc:
+                progress(f'Texturile canturilor din baza BAZIS nu au putut fi citite ({type(exc).__name__})','F01')
         progress('Identificarea resurselor vizuale','F01')
     library=None
     library_stats=None

@@ -86,9 +86,9 @@ def placement(box,bounds,scale):
 
 def sheet_boxes(sheet, measure, pages=None):
     pages=pages or {}
-    top=pages.get('f01_f02_top_mm',40)+2 if sheet in ('01','02') else pages.get('f03_top_mm',10)
+    top=pages.get('f01_f02_top_mm',40)+2 if sheet=='01' else (10 if sheet=='02' else pages.get('f03_top_mm',10))
     bottom=PAGE[1]-pages.get('bottom_mm',10)
-    if not 0<=top<bottom<=PAGE[1] or (sheet in ('01','02') and top<42):
+    if not 0<=top<bottom<=PAGE[1] or (sheet=='01' and top<42):
         raise ValueError('Rezerve Pages incompatibile cu formatul A4')
     area=Box(10,top,190,bottom-top)
     header=Zone('identity',measure('Identification',9),8,16)
@@ -100,11 +100,31 @@ def sheet_boxes(sheet, measure, pages=None):
             Zone('edges',measure('Canturi',9)+8,16,34),
             Zone('hardware',measure('Feronerie',9)+17,27,50)],2)
     if sheet=='02':
-        return stack(area,[header,view('fill',130),Zone('caption',measure('Caption',8.5),5,9)],2)
+        identity=stack(area,[header],0)['identity']
+        view_top=identity.top+identity.height+2
+        return {'identity':identity,'fill':Box(area.x,view_top,area.width,bottom-view_top)}
     plan=stack(area,[header,view('front',88,115,2),view('top',44,80),
                      view('sides',63,105,2)],2)
     plan['left'],plan['right']=columns(plan.pop('sides'),2,4)
     return plan
+
+def fit_material_views(area, bounds, caption_height, gap=4):
+    """Center each F02 view and its caption in its own display band."""
+    band_height=(area.height-(len(bounds)-1)*gap)/len(bounds)
+    view_height=band_height-caption_height
+    if view_height<=0:
+        raise ValueError('F02: vederile nu încap pe A4')
+    limits={key:Box(area.x,area.top,area.width,view_height) for key in bounds}
+    scale=fit(limits,bounds)
+    slots={}
+    for index,(key,(_,y0,_,y1)) in enumerate(bounds.items()):
+        height=(y1-y0)*scale
+        band_top=area.top+index*(band_height+gap)
+        top=band_top+(view_height-height)/2
+        slots[key]=Box(area.x,top,area.width,height)
+    return slots,scale
+
+
 
 def annotation_slot(box, reserve=(13,4,11,10)):
     left,top,right,bottom=reserve
