@@ -6,13 +6,13 @@
     "brand_height_mm": 9,
     "brand_gap_mm": 2,
     "footer_bottom_mm": 8,
-    "footer_height_mm": 8,
-    "bottom_mm": 19
+    "footer_height_mm": 6,
+    "bottom_mm": 17
   },
   "brand": {
     "logo_crop_bottom": 1,
     "header_pt": 9,
-    "footer_pt": 7.5
+    "footer_pt": 6
   },
   "prototype": {
     "file": null
