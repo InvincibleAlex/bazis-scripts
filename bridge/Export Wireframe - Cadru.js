@@ -121,27 +121,83 @@
     var modelHash=crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex');
     var checker=typeof objectTypeChecker==='undefined' ? null : objectTypeChecker;
     function is(method,obj) {
-        return checker && typeof checker[method]==='function' && checker[method](obj)===true;
+        try { return checker && typeof checker[method]==='function' && checker[method](obj)===true; }
+        catch(error) { return false; }
     }
-    function instance(obj, type) { return type && obj instanceof type; }
+    function readNative(obj,key) {
+        try { return obj[key]; } catch(error) { return undefined; }
+    }
+    function nativeFlag(obj,key) {
+        try { return typeof obj[key]==='function' ? obj[key]() : undefined; }
+        catch(error) { return undefined; }
+    }
+    function instance(obj, type) {
+        try { return typeof type==='function' && obj instanceof type; }
+        catch(error) { return false; }
+    }
     function auxiliary(obj) {
         return instance(obj,typeof TModelLimits==='undefined'?null:TModelLimits) ||
-            is('ObjectIsLimits',obj) || is('ObjectIsSize3D',obj) || is('ObjectIsContour3D',obj);
+            is('ObjectIsLimits',obj) || is('ObjectIsSize3D',obj) || is('ObjectIsContour3D',obj) || is('ObjectIsCustomGroove',obj);
     }
     function role(obj) {
         if(auxiliary(obj)) return 'auxiliary';
         if(is('ObjectIsFurnAsm',obj) || is('ObjectIsFastener',obj) ||
             instance(obj,typeof TFurnAsm==='undefined'?null:TFurnAsm) ||
             instance(obj,typeof TFastener==='undefined'?null:TFastener) ||
-            (typeof obj.IsFastener==='function' && obj.IsFastener()===true)) return 'hardware';
-        if(is('ObjectIsPanel',obj) || obj.AsPanel) return 'panel';
+            nativeFlag(obj,'IsFastener')===true) return 'hardware';
+        var panel=readNative(obj,'AsPanel');
+        if(is('ObjectIsPanel',obj) || (panel && typeof panel==='object')) return 'panel';
         if(is('ObjectIsImportedMesh',obj)) return 'solid';
         if(is('ObjectIsExtrusionBody',obj) || is('ObjectIsTrajectoryBody',obj) || is('ObjectIsRotationBody',obj) ||
+            nativeFlag(obj,'IsExtrusionBody')===true || nativeFlag(obj,'IsTrajectoryBody')===true ||
             instance(obj,typeof TExtrusionBody==='undefined'?null:TExtrusionBody) ||
             instance(obj,typeof T2DTrajectoryBody==='undefined'?null:T2DTrajectoryBody)) return 'profile';
         if(is('ObjectIsBlock',obj) || is('ObjectIsLayer',obj) || is('ObjectIsStructObject',obj) ||
-            (typeof obj.IsFastener==='function' && obj.IsFastener()===false)) return 'assembly';
-        throw Error('Tip nativ neconfirmat, UID '+obj.UID);
+            nativeFlag(obj,'IsFastener')===false) return 'assembly';
+        return 'unclassified';
+    }
+    function inspectUnclassified(obj,visible) {
+        var count=readNative(obj,'Count'), edgeCount=readNative(obj,'EdgesCount');
+        var diagnostic={uid:obj.UID,name:String(readNative(obj,'Name')||''),
+                        count:count==null?null:count,edges_count:edgeCount==null?null:edgeCount};
+        if(Number.isInteger(count) && count>0 && count<=100000){
+            var children=readNative(obj,'Objects')||obj;
+            // Do not infer a container from Count alone. Verify the children
+            // that will subsequently be enumerated as native objects.
+            for(var i=0;i<count;i++){
+                var child=readNative(children,i);
+                if(!child || child===obj || typeof readNative(child,'UID')!=='number'){
+                    diagnostic.state='child_collection_unconfirmed';
+                    break;
+                }
+            }
+            if(!diagnostic.state){
+                diagnostic.state='native_child_collection';
+                return {role:'assembly',diagnostic:diagnostic};
+            }
+        }
+        if(visible && Number.isInteger(edgeCount) && edgeCount>0){
+            var wire=edges(obj,false);
+            if(wire.segments.length){
+                diagnostic.state='native_edges_unclassified_solid';
+                return {role:'solid',diagnostic:diagnostic,wire:wire};
+            }
+        }
+        if(visible){
+            var surface=surfaces.nativeSurface(obj,vector);
+            diagnostic.surface_status=surface.surface_status;
+            diagnostic.surface_reason=surface.surface_mesh.reason;
+            if(surface.surface_status==='native'){
+                var boundary=surfaces.meshBoundary(surface.faces);
+                if(boundary.segments.length>100000) throw Error('Limita muchiilor din suprafete, UID '+obj.UID);
+                if(boundary.segments.length){
+                    diagnostic.state='native_mesh_unclassified_solid';
+                    return {role:'solid',diagnostic:diagnostic,wire:boundary,surface:surface};
+                }
+            }
+        }
+        if(!diagnostic.state) diagnostic.state=visible?'no_confirmed_drawable_geometry':'not_visible';
+        return {role:'unclassified',diagnostic:diagnostic};
     }
     function vector(v) {
         var xyz=[v.x,v.y,v.z];
@@ -177,7 +233,7 @@
         return {segments:out,refs:refs};
     }
     function hardwareEdges(root) {
-        var pending=[root], visited=new WeakSet(), segments=[], refs=[], carriers=[], nextIndex=0, traversed=0;
+        var pending=[root], visited=new WeakSet(), segments=[], refs=[], carriers=[], missing=[], nextIndex=0, traversed=0;
         while(pending.length){
             var obj=pending.pop();
             if(!obj || visited.has(obj)) throw Error('Ierarhie feronerie invalid\u0103, UID '+root.UID);
@@ -199,13 +255,46 @@
                 continue;
             }
             var count=obj.Count;
-            if(!Number.isInteger(count) || count<1 || count>10000)
-                throw Error('Muchii native indisponibile, UID '+obj.UID+' (feronerie UID '+root.UID+')');
+            if(count==null || count===0){
+                missing.push(obj);
+                continue;
+            }
+            if(!Number.isInteger(count) || count<0 || count>10000)
+                throw Error('Ierarhie feronerie inaccesibila, UID '+obj.UID+' (feronerie UID '+root.UID+')');
             var list=obj.Objects||obj;
             for(var j=count-1;j>=0;j--) pending.push(list[j]);
         }
-        if(!segments.length) throw Error('Feronerie f\u0103r\u0103 geometrie nativ\u0103 eligibil\u0103, UID '+root.UID);
-        return {segments:segments,refs:refs,carriers:carriers};
+        return {segments:segments,refs:refs,carriers:carriers,missing:missing,nextIndex:nextIndex};
+    }
+    function recoverHardwareEdges(obj,wire,surface) {
+        var issues=[], recovered=0;
+        for(var i=0;i<wire.missing.length;i++){
+            var leaf=wire.missing[i];
+            var mesh=leaf===obj?surface:surfaces.nativeSurface(leaf,vector);
+            var usable=mesh.surface_status==='native';
+            var derived=usable?surfaces.meshBoundary(mesh.faces):{segments:[],refs:[]};
+            if(derived.segments.length){
+                var first=wire.nextIndex;
+                if(wire.segments.length+derived.segments.length>100000)
+                    throw Error('Limita de capturare a muchiilor din suprafete, UID '+obj.UID);
+                for(var j=0;j<derived.segments.length;j++){
+                    var ref=derived.refs[j];
+                    wire.segments.push(derived.segments[j]);
+                    wire.refs.push([first+ref[0],ref[1],ref[2]]);
+                }
+                wire.nextIndex+=mesh.faces.length;
+                recovered+=derived.segments.length;
+                wire.carriers.push({uid:leaf.UID,first_edge:first,triangle_count:mesh.faces.length,
+                                    segment_count:derived.segments.length,source:'native_mesh_boundary'});
+            }else{
+                issues.push({uid:leaf.UID,name:String(leaf.Name||''),reason:'no_drawable_native_edges',
+                             surface_status:mesh.surface_status,surface_reason:mesh.surface_mesh.reason});
+            }
+        }
+        if(!wire.segments.length && !issues.length)
+            issues.push({uid:obj.UID,name:String(obj.Name||''),reason:'no_visible_geometry_carrier'});
+        return {status:wire.segments.length?(recovered?'mesh_boundary':'native'):'inventory_only',
+                recovered_segments:recovered,missing_components:issues};
     }
     function hardwareInventory(root) {
         // Use the same native child collection as Export Cote. Drawing carriers
@@ -250,13 +339,19 @@
         }
         return {nodes:nodes,state:'read'};
     }
-    var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
+    var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
     while(pending.length){
         var next=pending.pop(),obj=next.object;
         if(objects.length>=100000 || !obj) throw Error('Inventar nativ incomplet.');
         var kind=next.parent===null?'assembly':role(obj);
-        var item={id:String(objects.length+1),parent:next.parent,role:kind,
-                  visible:next.visible && obj.Visible!==false};
+        var visible=next.visible && obj.Visible!==false;
+        var fallback=kind==='unclassified'?inspectUnclassified(obj,visible):null;
+        if(fallback) kind=fallback.role;
+        var item={id:String(objects.length+1),parent:next.parent,role:kind,visible:visible};
+        if(fallback){
+            item.native_type_diagnostic=fallback.diagnostic;
+            if(visible && kind==='unclassified') unclassified++;
+        }
         if(next.parent!==null){
             var uid=obj.UID;
             if(typeof uid==='number' && isFinite(uid) && uid>0) item.uid=String(uid);
@@ -265,11 +360,12 @@
                 item.designation=String(obj.Designation||'');
                 item.assembly_unit=obj.IsAssemblyUnit===true;
             }
-            item.frame=frame(obj);
+            item.frame=kind==='unclassified'?null:frame(obj);
         }
-        if(item.visible && kind!=='assembly' && kind!=='auxiliary'){
+        if(item.visible && kind!=='assembly' && kind!=='auxiliary' && kind!=='unclassified'){
+            var wire=null;
             try {
-                var wire=kind==='hardware' ? hardwareEdges(obj) : edges(obj);
+                wire=fallback && fallback.wire ? fallback.wire : kind==='hardware' ? hardwareEdges(obj) : edges(obj);
                 item.edges=wire.segments;
                 item.edge_refs=wire.refs;
                 item.edge_status='native';
@@ -279,14 +375,24 @@
                 item.edge_error=String(error.message||error);
             }
             var phase=Date.now();
-            var surface=surfaces.nativeSurface(obj,vector);
+            var surface=fallback && fallback.surface ? fallback.surface : surfaces.nativeSurface(obj,vector);
+            if(fallback && fallback.surface){
+                item.edge_status='mesh_boundary';
+                item.edge_capture={status:'mesh_boundary',recovered_segments:wire.segments.length,missing_components:[]};
+            }
+            if(kind==='hardware' && wire && wire.missing){
+                item.edge_capture=recoverHardwareEdges(obj,wire,surface);
+                item.edge_status=item.edge_capture.status;
+                missingComponents+=item.edge_capture.missing_components.length;
+                if(item.edge_status==='inventory_only') inventoryOnly++;
+            }
             surfaceMs+=Date.now()-phase;
             item.faces=surface.faces;
             item.surface_status=surface.surface_status;
             item.surface_mesh=surface.surface_mesh;
             if(wire && wire.carriers) item.surface_mesh.channels.edge_carriers=wire.carriers;
         }
-        if(kind!=='assembly' && kind!=='auxiliary'){
+        if(kind!=='assembly' && kind!=='auxiliary' && kind!=='unclassified'){
             var appearanceStart=Date.now();
             item.appearance=(audit || sheets.indexOf('01')!==-1 || sheets.indexOf('02')!==-1)?surfaces.evidence(obj,kind):{};
             appearanceMs+=Date.now()-appearanceStart;
@@ -343,7 +449,8 @@
         }
         var textures=resource(cfg.textures);
         visualArgs=['--f01-type','A','--texture-root',textures,
-            '--library-share',textures,
+        '--library-share',textures,
+            '--f01-catalog-index',resource(cfg.catalog),
             '--f01-editorial-register',path.join(root,'resources','f01-decor-evidence.json')];
     }
     if(sheets.indexOf('02')!==-1 && !visualArgs.length){
@@ -362,6 +469,7 @@
                 try {
                     var xmlStart=Date.now();
                     progress('Citirea specifica\u021biei comerciale native');
+                    // A saved-file hash does not identify unsaved edits in the live model.
                     Action.MakeXMLSpecification(specification);
                     var xml=fs.readFileSync(specification);
                     if(!xml.length || Model!==modelAtStart || Model.SelectionCount!==0)
@@ -379,7 +487,7 @@
             var cacheKey=crypto.createHash('sha256').update(textures.toLowerCase()).digest('hex').slice(0,20);
             persistent=path.join(local,'PAIC','Wireframe','textures-'+cacheKey+'.json');
             if(fs.existsSync(persistent)) fs.writeFileSync(cache,fs.readFileSync(persistent),{flag:'wx'});
-            args=args.concat(visualArgs,['--library-index',cache]);
+            args=args.concat(visualArgs,['--library-index',cache,'--publish-local-cache',persistent]);
         }
         var currentModel=typeof ModelFilename==='string'?ModelFilename:Action.ModelFilename;
         if(currentModel!==filename || Model!==modelAtStart ||
@@ -387,6 +495,12 @@
             throw Error('Contextul activ sau fi\u0219ierul surs\u0103 s-a schimbat.');
         fs.writeFileSync(capture,JSON.stringify(payload),'utf8');
         progress('Captur\u0103 \u00eencheiat\u0103: '+objects.length+' obiecte');
+        if(unclassified)
+            progress('Obiecte cu tip neconfirmat si fara geometrie reprezentabila: '+unclassified+
+                     '. Pastrate in inventar; vezi diagnosticul JSON.');
+        if(missingComponents)
+            progress('Feronerie fara geometrie reprezentabila: '+inventoryOnly+
+                     ' articole, '+missingComponents+' componente. Inventarul este pastrat; vezi diagnosticul JSON.');
         nativeStage='randare \u0219i publicare';
         var job=startupLog+'.job.json', preparing=job+'.preparing';
         try {

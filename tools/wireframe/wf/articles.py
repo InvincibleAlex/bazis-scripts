@@ -115,6 +115,7 @@ def from_capture(payload):
     unknown={k:[] for k in SECTIONS}
     panels=0
     hardware_trees=[]
+    geometry_only=[]
     for obj in payload['objects']:
         uid=obj.get('uid')
         if obj['role'] not in ('panel','hardware','profile','solid'):
@@ -136,6 +137,13 @@ def from_capture(payload):
             unknown['hardware'].append(uid)
             continue
         if obj['role']=='solid':
+            diagnostic=obj.get('native_type_diagnostic') or {}
+            if (diagnostic.get('state')=='native_edges_unclassified_solid'
+                    and len(obj.get('edges',()))==1 and not obj.get('faces')
+                    and not native_field(common,'MaterialName')):
+                geometry_only.append(dict(uid=uid,name=obj.get('name'),
+                                          reason='isolated native line without commercial material evidence'))
+                continue
             rows.append(dict(section='materials',uid=uid,name=obj.get('name'),kind='undetermined_solid',source='BAZIS solid carrier'))
             continue
         if obj['role']=='panel':
@@ -183,10 +191,10 @@ def from_capture(payload):
             states[section]='captured' if any(r['section']==section and
                 r['kind'] in ('substrate','layer','edge') for r in rows) else 'empty'
     return dict(rows=rows,states=states,unresolved=unknown,hardware_trees=hardware_trees,
-                provenance='Native carriers; commercial coverage unverified')
+                geometry_only=geometry_only,provenance='Native carriers; commercial coverage unverified')
 
 
-def apply_commercial_specification(evidence, data, expected_hash, hardware_textures=None):
+def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=None):
     """Apply the same M3, unit and hierarchical quantity contract as Export Cote."""
     if sha256(data).hexdigest()!=expected_hash:
         raise ValueError('Amprenta specificației comerciale native diferă de captură.')
@@ -206,9 +214,8 @@ def apply_commercial_specification(evidence, data, expected_hash, hardware_textu
             raise ValueError('Cantitate comercială nativă invalidă.')
         return n
 
-    hardware_textures=hardware_textures or {}
-    textures={}
     totals=defaultdict(Decimal)
+    material_ids=defaultdict(set)
     profiles=defaultdict(Decimal)
     unspecified=[]
     manufacturers=defaultdict(set)
@@ -224,14 +231,12 @@ def apply_commercial_specification(evidence, data, expected_hash, hardware_textu
                 code,name=value('Код'),value('Наименование')
                 if code and name and count:
                     profiles[code,name]+=count
-            elif value('Класс')=='M3' or (value('ID'),value('Наименование')) in hardware_textures:
+            elif value('Класс')=='M3':
                 name,code,unit=value('Наименование'),value('Код'),value('ЕдИзм')
                 if name and unit in ('buc.','set') and value('Количество'):
                     key=code,name,unit,value('SyncID') or value('ID')
                     totals[key]+=multiplier*number(value('Количество'))
-                    texture=hardware_textures.get((value('ID'),name))
-                    if texture:
-                        textures.setdefault(key,set()).add(texture)
+                    material_ids[key].add(value('ID'))
                     maker=value('Производитель')
                     if maker:
                         manufacturers[key].add(maker)
@@ -254,8 +259,12 @@ def apply_commercial_specification(evidence, data, expected_hash, hardware_textu
         refs=native.get((code,name),[])
         confirmed.append(dict(section='hardware',kind='commercial',code=code,name=name,
             source='BAZIS MakeXMLSpecification',document=expected_hash,commercial_id=(unit,material_id),
-            quantity=format(count,'f'),unit=unit,db_textures=sorted(textures.get(key,())),native_refs=[dict(uid=r.get('uid'),root_uid=r.get('root_uid'))
+            quantity=format(count,'f'),unit=unit,native_refs=[dict(uid=r.get('uid'),root_uid=r.get('root_uid'))
                 for r in refs],manufacturer=next(iter(manufacturers[key])) if len(manufacturers[key])==1 else None))
+        if thumbnails and len(material_ids[key])==1:
+            local_id=next(iter(material_ids[key]))
+            if local_id and (thumbnail:=thumbnails.get((local_id,name))):
+                confirmed[-1]['bazis_thumbnail']=thumbnail
     evidence['commercial_reconciliation']=dict(sha256=expected_hash, source='native_xml_same_run',
         native_only=[dict(code=k[0],name=k[1],uids=[r.get('uid') for r in refs])
                      for k,refs in native.items() if k not in identities],
@@ -369,17 +378,22 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
         if sample:
             asset=dict(sample,native_paths=sorted(paths))
         else:
-            asset=library.resolve(section,name,code,paths,variant) if library else visual(texture_root,paths)
+            previews={r['bazis_thumbnail'] for r in rows if r.get('bazis_thumbnail')}
+            thumbnail=None
+            explicit=library.explicit_visual(section,name,code,variant) if library and section=='hardware' else None
+            if len(previews)==1 and not explicit:
+                thumbnail=library.read_visual(previews) if library else visual(texture_root,previews)
+            if explicit:
+                asset=explicit
+            elif thumbnail and thumbnail['status']=='verified':
+                asset=dict(thumbnail,method='bazis_material_id_texture')
+            else:
+                asset=library.resolve(section,name,code,paths,variant) if library else visual(texture_root,paths)
             if asset['status']!='verified':
                 conventional=special_sample(section,name,rows)
                 if conventional:
                     asset=dict(conventional,previous_visual=asset['status'])
-        db_paths={ref for row in rows for ref in row.get('db_textures',())}
-        if section=='hardware' and db_paths:
-            sample=visual(texture_root,db_paths)
-            if sample['status']=='verified':
-                asset=dict(sample,method='bazis_material_id_texture')
-        if not paths and not db_paths and section=='hardware' and code:
+        if not paths and asset['status']!='verified' and section=='hardware' and code:
             matches=[p for p in evidence.get('product_views',[]) if (p['code'],p['name'])==(code,name)]
             if len(matches)==1:
                 asset=product_wireframe(matches[0])
@@ -410,6 +424,7 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
         rows.sort(key=lambda x:(x['name'].casefold(),x['code'],x['thickness'] or 0))
     return dict(sections=sections,states=evidence['states'],unresolved=evidence.get('unresolved',{}),
                 hardware_trees=evidence.get('hardware_trees',[]),
+                geometry_only=evidence.get('geometry_only',[]),
                 commercial_reconciliation=evidence.get('commercial_reconciliation'),
                 provenance=evidence.get('provenance'))
 

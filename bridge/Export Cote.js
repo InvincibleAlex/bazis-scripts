@@ -324,17 +324,18 @@
   var xmlPath=destination.slice(0,-4)+'.xml';
   progress('Generare XML...');
   var nativeExportStart=Date.now();
-  var xmlHash=require(path.join(packageRoot,'Export XML.js'))(Action,xmlPath);
+  var specification=require(path.join(packageRoot,'Export XML.js')).shared(Action,xmlPath,filename);
+  var xmlHash=specification.hash;
   record('generare_XML_nativ_ms',nativeExportStart);
   if(Model!==modelAtStart||get(Model,'SelectionCount')!==selectionCount)
    throw Error('Modelul sau selectia s-a schimbat in timpul exportului XML.');
   fs.writeFileSync(contextFile,JSON.stringify({model:filename,order:order,scope:'whole_model',
-   dirty:null,destination:destination,generated_xml_sha256:xmlHash}),'utf8');
+   dirty:null,destination:destination,generated_xml_sha256:xmlHash,reused_xml:specification.reused}),'utf8');
   var probe=cp.spawnSync(cfg.python,[path.join(assemblyRoot,'native_xml.py'),contextFile,receiptFile],{encoding:'utf8',windowsHide:true,timeout:600000});
   if(probe.error||probe.status!==0)throw Error((probe.stderr||'Validarea XML nu a fost finalizat\u0103.').trim());
   if(Model!==modelAtStart)throw Error('Modelul activ s-a schimbat \u00een timpul valid\u0103rii XML.');
   var nativeXml=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
-  progress('XML generat: '+nativeXml.xml);
+  progress((specification.reused?'XML reutilizat: ':'XML generat: ')+nativeXml.xml);
   var xmlTiming=nativeXml._performance||{};
   delete nativeXml._performance;
   record('proces_XML_total_ms',xmlStart);
@@ -501,10 +502,24 @@
    return children;
   }
   var nodes=[],panels=[],hardware=[],nativeProfileCut=[],profileGeometry=[],profileGeometryIssues=[],panelRefs=[],articleByUid=Object.create(null),seen=new WeakSet(),stack=[{o:Model,parent:null,ancestors:[],hidden:false,path:"model",parentPath:null,parentUid:null,owner:null}],visited=0;
+  function isStandaloneNativeLine(object,w,h,t){
+   // An unknown object is excluded only with positive native line evidence
+   // and no contradictory manufacturing metadata or container/surface data.
+   if(w!=null||h!=null||positive(t))return false;
+   try{
+    if(object.IsAssemblyUnit===true||text(object.MaterialName).trim()||text(object.Designation).trim()||
+       (object.Count!=null&&object.Count!==0)||(object.TriListsCount!=null&&object.TriListsCount!==0)||
+       object.EdgesCount!==1)return false;
+    var edge=object.Edges[0];
+    return edge.Count===2&&nativeEdges(object).length===1;
+   }catch(error){return false;}
+  }
   function inventoryObject(object,item,w,h,t){
    var started=Date.now();
    try{
     var info=item.parentPath===null?{type:'model',source:'Model'}:nativeType(object);
+    if(info.type==='unknown'&&isStandaloneNativeLine(object,w,h,t))
+     info={type:'auxiliary',source:'standalone_native_segment'};
     return {info:info,row:inventoryEntry(object,info,item,positive(w)&&positive(h)&&positive(t),w!==undefined||h!==undefined)};
    }finally{record('inventariere_clasificare_ms',started);}
   }

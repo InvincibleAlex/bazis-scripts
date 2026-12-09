@@ -102,7 +102,7 @@ def unite_axis_overlaps(states):
             for line,value in merged.items()},count
 
 
-def project(objects,basis,trace_writer=None):
+def project(objects,basis,trace_writer=None,*,architectural=False):
     times=dict(proiectie_s=0.,pregatire_suprafete_s=0.,intersectii_s=0.,
                clasificare_s=0.,comasare_s=0.,scriere_trasabilitate_s=0.)
     started=perf_counter()
@@ -136,8 +136,11 @@ def project(objects,basis,trace_writer=None):
     object_stats={}
     collapsed=0
     incomplete=any(obj not in surfaces for obj,_,_,_ in objects)
+    hardware_uids=set()
     for obj,role,_,segments in objects:
         uid=getattr(objects,'uids',{}).get(obj,obj)
+        if role=='hardware':
+            hardware_uids.add(uid)
         projected={p:coord(p) for line in segments for p in line}
         front=max(p[2] for p in projected.values())
         hull=outline(p[:2] for p in projected.values()) if role!='hardware' and obj not in surfaces else []
@@ -187,6 +190,9 @@ def project(objects,basis,trace_writer=None):
             if key[0]==key[1]:
                 continue
             style=0 if covered else max(c for _,_,c,_ in entries)
+            if architectural:
+                style=(0 if all(uid in hardware_uids for uid,_,_,_ in entries) else 1) if covered else (
+                    4 if style==4 else 3 if style>=2 else 2)
             if provenance is not None:
                 provenance[key].extend((uid,index,1-lo if reverse else lo,1-hi if reverse else hi,
                                          'hidden' if covered else 'unproven' if incomplete else 'clear',
@@ -198,12 +204,15 @@ def project(objects,basis,trace_writer=None):
     started=perf_counter()
     states,overlaps,contributors=unite_overlaps(states,provenance)
     ledger=LineLedger()
+    ledger.styles={}
+    classes=('hidden_hardware','hidden','unproven','visible','silhouette') if architectural else CLASSES
     counts=Counter()
     for key,style in states.items():
         line=tuple(tuple(round(t*xy,7) if xy==XY_EPS else t*xy for t in p) for p in key)
         ledger[line]=style>=3
-        counts[CLASSES[style]]+=1
-        if style:ledger.visible.add(line)
+        ledger.styles[line]=classes[style]
+        counts[classes[style]]+=1
+        if style>=(2 if architectural else 1):ledger.visible.add(line)
     times['comasare_s']=perf_counter()-started
     if trace_writer:
         started=perf_counter()
@@ -215,7 +224,7 @@ def project(objects,basis,trace_writer=None):
                 interval=[t0+(t1-t0)*(p[dim]-first)/delta for p in key]
                 refs.append((uid,index,*interval,certainty,cls))
             trace_writer(tuple(tuple(round(t*xy,7) if xy==XY_EPS else t*xy for t in p)
-                               for p in key),CLASSES[style],refs)
+                               for p in key),classes[style],refs)
         times['scriere_trasabilitate_s']=perf_counter()-started
     ledger.diagnostic=dict(input_edges=sum(s['input'] for s in object_stats.values()),
         point_projections=collapsed,native_triangles=len(triangles),objects_with_surfaces=len(surfaces),

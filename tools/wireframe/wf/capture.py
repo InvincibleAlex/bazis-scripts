@@ -3,7 +3,7 @@ import math
 from .surface import validate_surface
 
 SCHEMA = 'paic.wireframe.capture/1'
-ROLES = {'assembly', 'panel', 'hardware', 'profile', 'solid', 'auxiliary'}
+ROLES = {'assembly', 'panel', 'hardware', 'profile', 'solid', 'auxiliary', 'unclassified'}
 
 
 def require(condition, reason):
@@ -82,17 +82,37 @@ def normalize(raw, picture_only=False):
             uids.add(uid)
         ids[key] = obj
         draw.inventory.append(dict(id=key,uid=uid,parent=obj['parent'],role=role,visible=obj.get('visible'),surface_status=obj.get('surface_status') or ('native' if obj.get('faces') else 'unavailable')))
+        if obj.get('native_type_diagnostic'):
+            draw.inventory[-1]['native_type_diagnostic']=obj['native_type_diagnostic']
         if role == 'assembly' and obj.get('assembly_unit') is True:
             draw.inventory[-1].update(assembly_unit=True, name=obj.get('name'), designation=obj.get('designation'))
         if uid is not None:draw.uids[key]=uid
         frame = obj.get('frame')
         handedness = frame_info(frame)[2] if frame is not None else None
         require(type(obj.get('visible')) is bool, f'Vizibilitate necunoscută {key}')
-        if role in ('assembly','auxiliary') or not obj['visible']:
+        if role in ('assembly','auxiliary','unclassified') or not obj['visible']:
             continue
         require(uid is not None, f'UID absent {key}')
         lines = obj.get('edges')
-        require(obj.get('edge_status') == 'native' and isinstance(lines, list) and lines,
+        edge_status=obj.get('edge_status')
+        edge_capture=obj.get('edge_capture')
+        if role=='hardware' and edge_status=='inventory_only':
+            require(lines==[] and obj.get('edge_refs')==[] and isinstance(edge_capture,dict)
+                    and edge_capture.get('status')=='inventory_only' and edge_capture.get('missing_components'),
+                    f'Diagnostic de geometrie incomplet pentru feronerie UID {uid}')
+            faces=obj.get('faces',[])
+            require(isinstance(faces,list),f'Suprafețe invalide {uid}')
+            surface_report=validate_surface(obj,faces,uid,frame_info,vector,require)
+            draw.inventory[-1].update(edge_status=edge_status,edge_capture=edge_capture)
+            draw.mesh_diagnostics[uid]=dict(role=role,native_transfer=surface_report,
+                                          edge_status=edge_status,edge_capture=edge_capture)
+            continue
+        mesh_source=(role=='hardware' or (role=='solid' and (obj.get('native_type_diagnostic') or {}).get('state')=='native_mesh_unclassified_solid'))
+        mesh_wire=(mesh_source and edge_status=='mesh_boundary' and isinstance(edge_capture,dict)
+                   and edge_capture.get('status')=='mesh_boundary'
+                   and type(edge_capture.get('recovered_segments')) is int
+                   and edge_capture['recovered_segments']>0)
+        require((edge_status=='native' or mesh_wire) and isinstance(lines,list) and lines,
                 f'Geometrie nativă obligatorie indisponibilă pentru UID {uid}')
         segments = []
         native_refs=obj.get('edge_refs')
@@ -128,6 +148,9 @@ def normalize(raw, picture_only=False):
                                         source=(obj.get('evidence') or {}).get('mesh_source'),
                                         surface_status=obj.get('surface_status') or (
                                             'native' if clean else 'invalid' if faces else 'unavailable'))
+        if edge_capture:
+            draw.inventory[-1].update(edge_status=edge_status,edge_capture=edge_capture)
+            draw.mesh_diagnostics[uid].update(edge_status=edge_status,edge_capture=edge_capture)
         if surface_report:
             draw.mesh_diagnostics[uid]['native_transfer']=surface_report
             if faces and len(clean)!=len(faces):

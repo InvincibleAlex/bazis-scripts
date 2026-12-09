@@ -205,4 +205,36 @@ function nativeSurface(obj, vector) {
     return local.length ? result('native',null) : result('empty','no_triangles');
 }
 
-module.exports={nativeSurface:nativeSurface,evidence:evidence};
+// Exact edges from the supplied native triangles. Shared coplanar
+// triangulation diagonals are excluded; no envelope is manufactured.
+function meshBoundary(faces) {
+    var byEdge=new Map();
+    for(var i=0;i<faces.length;i++){
+        var t=faces[i];
+        var u=t[1].map(function(v,k){return v-t[0][k];});
+        var v=t[2].map(function(n,k){return n-t[0][k];});
+        var n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+        var len=Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+        if(!len || !isFinite(len)) continue;
+        n=n.map(function(x){return x/len;});
+        for(var j=0;j<3;j++){
+            var k=(j+1)%3,a=t[j],b=t[k],ka=a.join(','),kb=b.join(',');
+            if(ka===kb) continue;
+            var id=ka<kb?ka+'|'+kb:kb+'|'+ka, previous=byEdge.get(id);
+            if(!previous){
+                byEdge.set(id,{segment:[a,b],ref:[i,j,k],normal:n,count:1,crease:false});
+            }else{
+                previous.count++;
+                var d=Math.abs(n[0]*previous.normal[0]+n[1]*previous.normal[1]+n[2]*previous.normal[2]);
+                if(d<1-1e-10) previous.crease=true;
+            }
+        }
+    }
+    var segments=[], refs=[];
+    byEdge.forEach(function(e){
+        if(e.count!==2 || e.crease){segments.push(e.segment);refs.push(e.ref);}
+    });
+    return {segments:segments,refs:refs};
+}
+
+module.exports={nativeSurface:nativeSurface,evidence:evidence,meshBoundary:meshBoundary};

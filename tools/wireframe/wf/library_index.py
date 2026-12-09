@@ -180,6 +180,20 @@ class LibraryIndex:
             self.visual_cache[key]=visual(self.root,key)
         return dict(self.visual_cache[key])
 
+    def explicit_visual(self, section, name, code, variant=()):
+        matches=[row for row in (self.editorial_register or ()) if code and
+                 row.get('section','materials')==section and
+                 tuple(row.get('variant',()))==tuple(variant) and
+                 exact_text(row['code'])==exact_text(code) and exact_text(row['name'])==exact_text(name)]
+        if len(matches)!=1:
+            return None
+        proof=matches[0]
+        result=self.read_visual({proof['relative']})
+        if result['status']=='verified' and result['sha256']==proof['sha256']:
+            method='verified_local_hardware_image' if section=='hardware' else 'verified_editorial_material_decor'
+            return dict(result,method=method,proof=proof,scope='F01_editorial_only')
+        return None
+
     def resolve(self, section, name, code, native_paths, variant=()):
         if section=='hardware' and name and not variant:
             def tokens(label):
