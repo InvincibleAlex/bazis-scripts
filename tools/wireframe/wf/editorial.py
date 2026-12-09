@@ -11,7 +11,7 @@ from PIL import Image
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.lib.utils import ImageReader
-from wf.layout import Box, columns
+from wf.layout import Box, columns, LEFT, WIDTH
 from wf.articles import SECTIONS
 
 GAP=3
@@ -76,7 +76,7 @@ def measure_rows(section, rows, count, font, sizes, leading, style, full_visuals
             groups.append(rows[start:end])
             start = end
         count = len(groups[0])
-    boxes = columns(Box(10,0,190,1),count,gap)
+    boxes = columns(Box(LEFT,0,WIDTH,1),count,gap)
     # Incomplete rows stay left-aligned so every card sits in the same column as the rows above.
     cells = [box for group in groups for box in boxes[:len(group)]]
     items=[]
@@ -209,7 +209,7 @@ def plan(catalog,font,factor,min_iso=85,min_font=7.8,min_card=21,mode="editorial
     typography=typography or {}
     style={**LAYOUTS[mode],**typography.get('spacing',{})}
     sizes={role:typography.get(role,7.8*factor) for role in ('name','code','attr','missing','native')}
-    if not 0<min_iso<220 or not 0<min_card<=190 or not 0<min_font<=min(sizes.values()):
+    if not 0<min_iso<220 or not 0<min_card<=WIDTH or not 0<min_font<=min(sizes.values()):
         raise CapacityError('D09: praguri editoriale incompatibile cu fontul nominal sau aria A4')
     leading={role:size*style['leading']/mm for role,size in sizes.items()}
     gap=style.get('gap',GAP)
@@ -220,7 +220,7 @@ def plan(catalog,font,factor,min_iso=85,min_font=7.8,min_card=21,mode="editorial
             if catalog['states'][key]!='empty':
                 page[key]=[]
             continue
-        limit=min(len(rows),int((190+gap)/(max(min_card,style['card'])+gap)))
+        limit=min(len(rows),int((WIDTH+gap)/(max(min_card,style['card'])+gap)))
         if not limit:
             raise CapacityError(f'D09: nicio casetă disponibilă pentru {key}.')
         if key == 'hardware':
@@ -255,7 +255,7 @@ def draw(page,c,font,size,leading,catalog,top,py,rule,text,mode='editorial',full
     cells={}
     samples={}
     for section,rows in page.items():
-        area=Box(10,top,190,heading)
+        area=Box(LEFT,top,WIDTH,heading)
         rule(area)
         title=catalog.get('titles',{}).get(section,SECTIONS[section])
         if section in getattr(page,'continued',()):

@@ -2,6 +2,10 @@
 from dataclasses import dataclass
 
 PAGE = (210,297)
+# Side margin (mm); content spans the page width minus both sides. Bottom edge: 5 mm.
+LEFT = 10
+WIDTH = PAGE[0]-2*LEFT
+BOTTOM_MARGIN = 5
 
 
 @dataclass(frozen=True)
@@ -87,14 +91,14 @@ def placement(box,bounds,scale):
 def brand_box(pages=None):
     """Brand header: logo on the left, project and order on the right, same line."""
     pages=pages or {}
-    return Box(10,pages.get('brand_top_mm',8),190,pages.get('brand_height_mm',9))
+    return Box(LEFT,pages.get('brand_top_mm',8),WIDTH,pages.get('brand_height_mm',9))
 
 
 def footer_box(pages=None):
     """Footer: address on the left, e-mail and site on the right, no page numbers."""
     pages=pages or {}
-    height=pages.get('footer_height_mm',8)
-    return Box(10,PAGE[1]-pages.get('footer_bottom_mm',8)-height,190,height)
+    height=pages.get('footer_height_mm',5)
+    return Box(LEFT,PAGE[1]-pages.get('footer_bottom_mm',BOTTOM_MARGIN)-height,WIDTH,height)
 
 
 def content_top(pages=None):
@@ -106,10 +110,10 @@ def sheet_boxes(sheet, measure, pages=None):
     pages=pages or {}
     # Every sheet starts under the brand header (logo left, project right).
     top=content_top(pages)
-    bottom=PAGE[1]-pages.get('bottom_mm',10)
+    bottom=PAGE[1]-pages.get('bottom_mm',15)
     if not 0<=top<bottom<=PAGE[1]:
         raise ValueError('Rezerve de pagină incompatibile cu formatul A4')
-    area=Box(10,top,190,bottom-top)
+    area=Box(LEFT,top,WIDTH,bottom-top)
     header=Zone('identity',measure('Identification',9),8,16)
     def view(name,minimum,maximum=230,grow=1):
         return Zone(name,minimum,minimum,maximum,grow)

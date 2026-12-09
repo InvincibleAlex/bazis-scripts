@@ -5,9 +5,9 @@
     "brand_top_mm": 8,
     "brand_height_mm": 9,
     "brand_gap_mm": 2,
-    "footer_bottom_mm": 8,
-    "footer_height_mm": 6,
-    "bottom_mm": 17
+    "footer_bottom_mm": 5,
+    "footer_height_mm": 5,
+    "bottom_mm": 15
   },
   "brand": {
     "logo_crop_bottom": 1,

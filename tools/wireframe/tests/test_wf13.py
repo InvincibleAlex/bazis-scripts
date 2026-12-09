@@ -76,12 +76,15 @@ class BrandHeaderTests(unittest.TestCase):
                 self.assertIn(line, text)
             # No page counter in the footer.
             self.assertNotRegex(text.split('www.exemplu.ro')[-1], r'\d+\s*[-/]\s*\d+')
-        bottom = footer_box(settings()['pages']).top
+        footer_area = footer_box(settings()['pages'])
+        # Footer ends 5 mm above the sheet edge; content stops 5 mm above the footer.
+        self.assertAlmostEqual(footer_area.top + footer_area.height, 297 - 5)
+        bottom = footer_area.top - 5
         for page in report.values():
             self.assertIn('footer', page['boxes'])
             content = [b for k, b in {**page['boxes'], **page.get('item_boxes', {})}.items()
                        if k not in ('footer', 'brand', 'logo')]
-            self.assertLessEqual(max(b['top'] + b['height'] for b in content), bottom)
+            self.assertLessEqual(max(b['top'] + b['height'] for b in content), bottom + 1e-6)
 
     def test_missing_logo_keeps_project_text(self):
         source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
