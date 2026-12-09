@@ -187,7 +187,6 @@ def prepare_native(payload, geometry, texture_root):
     filled=[]
     diagnostics={}
     images={}
-    exposed_edge=np.array([[[255,0,0,255]]],dtype=np.uint8)
     def load_texture(path, fallback):
         if path not in images:
             asset=visual(texture_root,{path})
@@ -210,7 +209,7 @@ def prepare_native(payload, geometry, texture_root):
         local=mesh.get('local_triangles',[])
         attributes=mesh.get('triangle_attributes',[])
         sides=confirmed_unbanded_sides(appearance) if role=='panel' else ()
-        modes=dict(unbanded_red=0,native_uv=0,planar_uv=0,stretch_uv=0,color=0,neutral_gray=0)
+        modes=dict(unbanded_detected=0,native_uv=0,planar_uv=0,stretch_uv=0,color=0,neutral_gray=0)
         diagnostics[uid or oid]=dict(role=role,mapping=modes,native_triangles=len(faces))
         if mesh.get('reason') or len(local)!=len(faces):
             continue
@@ -242,10 +241,7 @@ def prepare_native(payload, geometry, texture_root):
                 if not any(cross(np.subtract(tri[1],tri[0]),np.subtract(tri[2],tri[0]))):
                     continue
                 if unbanded_lateral_face(np.asarray(local[i],dtype=float),sides):
-                    working.faces.setdefault(oid,[]).append(tri)
-                    filled.append((uid,i,tri,np.zeros((3,2)),exposed_edge))
-                    modes['unbanded_red']+=1
-                    continue
+                    modes['unbanded_detected']+=1
                 uv=None
                 mode=solid_mode
                 if use_texture:
@@ -269,7 +265,7 @@ def prepare_native(payload, geometry, texture_root):
                 pixels=(lambda path=path, solid=solid: load_texture(path,solid)) if uv is not None else solid
                 filled.append((uid,i,tri,uv if uv is not None else np.zeros((3,2)),pixels))
                 modes[mode]+=1
-    return working,filled,dict(mode='native_geometry',camera_degrees=dict(X=20,Y=-20),
+    return working,filled,dict(mode='native_geometry',camera_reference='F01',
         by_uid=diagnostics,timings=dict(surface_preparation_s=perf_counter()-started))
 
 

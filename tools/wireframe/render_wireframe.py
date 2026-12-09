@@ -124,13 +124,14 @@ def main():
             except Exception:
                 progress('Miniaturile din baza BAZIS nu au putut fi citite.')
                 thumbnails={}
-            evidence=apply_commercial_specification(evidence,xml,payload['commercial_xml_sha256'],thumbnails)
+            evidence=apply_commercial_specification(evidence,xml,payload['commercial_xml_sha256'],
+                                                    thumbnails=thumbnails)
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
         progress('Identificarea resurselor vizuale')
     library=None
     library_stats=None
-    catalog_data=None
+    catalog_data=json.loads(a.f01_catalog_index.read_bytes()) if a.f01_catalog_index else None
     if a.library_index and any(sheet in a.sheets for sheet in ('01','02')):
         if not a.texture_root:
             p.error('Indexul cere o radacina --texture-root')
@@ -166,6 +167,9 @@ def main():
                 progress('Indexul local de reutilizare nu a putut fi actualizat')
     articles=catalog(evidence,a.texture_root,combine_panel_roles=True,library=library) if evidence is not None and '01' in a.sheets else None
     if articles is not None:
+        if a.f01_catalog_index:
+            from wf.catalog_assets import apply_catalog_assets
+            apply_catalog_assets(articles,a.f01_catalog_index,catalog_data)
         articles['titles']={'hardware':hardware_title(articles)}
         hardware=articles['sections']['hardware']
         with_photo=sum(row['visual'].get('method')=='bazis_material_id_texture' for row in hardware)

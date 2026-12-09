@@ -127,7 +127,6 @@ def fit_orthogonal(boxes,bounds,reservations=None):
     def vertical(k):
         _,a,_,b=reserve(k)
         return a+b
-    min_row=(55,42,60)
     area=boxes['left'].top+boxes['left'].height-boxes['front'].top
     gap=boxes['top'].top-boxes['front'].top-boxes['front'].height
     usable=area-2*gap
@@ -137,8 +136,10 @@ def fit_orthogonal(boxes,bounds,reservations=None):
     maximum=min((boxes[k].width-horizontal(k))/extents(k)[0]
                 for k in bounds if extents(k)[0]>0)
     def required(scale):
-        return [max(minimum,max(vertical(k)+scale*extents(k)[1] for k in keys))
-                for minimum,keys in zip(min_row,rows)]
+        return [max(vertical(k)+max(7,scale*extents(k)[1]) for k in keys)
+                for keys in rows]
+    if maximum<=0:
+        raise ValueError("F03: anvelopele cotelor depășesc lățimea disponibilă pe A4")
     lo,hi=0,maximum
     if sum(required(0))>usable:
         raise ValueError('Arie F03 insuficientă pentru rezerve')
@@ -150,8 +151,9 @@ def fit_orthogonal(boxes,bounds,reservations=None):
     slack=max(0,usable-sum(heights))
     top=boxes['front'].top
     new_boxes=dict(boxes)
+    total=sum(heights)
     for keys,h in zip(rows,heights):
-        h+=slack/3
+        h+=slack*h/total
         for k in keys:
             box=boxes[k]
             new_boxes[k]=Box(box.x,top,box.width,h)

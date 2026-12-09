@@ -271,7 +271,7 @@ def prepare(context, selected=None, confirm=None, project_root=None):
     elif confirm is None or not confirm(manifest):
         raise SourceError('Revizia specificației nu a fost confirmată pentru această rulare.')
     if generated_hash is not None:
-        manifest.update(generated_in_run=True, revision='XML generat în această rulare.')
+        manifest.update(generated_in_run=True, revision=('XML reutilizat cu confirmare.' if context.get('reused_xml') else 'XML generat în această rulare.'))
     verify_files(manifest)
     return manifest
 

@@ -103,6 +103,7 @@
               "hardware",
               "profile",
               "auxiliary",
+              "unclassified",
               "solid"
             ]
           },
@@ -112,7 +113,9 @@
           "edge_status": {
             "enum": [
               "native",
-              "unavailable"
+              "unavailable",
+              "mesh_boundary",
+              "inventory_only"
             ]
           },
           "frame": {
@@ -296,13 +299,27 @@
             "uid": {
               "type": "string"
             },
-            "edge_status": {
-              "const": "native"
-            },
             "edges": {
-              "type": "array",
-              "minItems": 1
+              "type": "array"
             }
+          },
+          "if": {
+            "properties": {"role": {"const": "hardware"}}
+          },
+          "then": {
+            "oneOf": [
+              {"properties": {"edge_status": {"const": "native"}, "edges": {"minItems": 1}}},
+              {"required": ["edge_capture"], "properties": {"edge_status": {"const": "mesh_boundary"}, "edges": {"minItems": 1}}},
+              {"required": ["edge_capture", "edge_refs"], "properties": {"edge_status": {"const": "inventory_only"}, "edges": {"maxItems": 0}, "edge_refs": {"maxItems": 0}}}
+            ]
+          },
+          "else": {
+            "oneOf": [
+              {"properties": {"edge_status": {"const": "native"}, "edges": {"minItems": 1}}},
+              {"required": ["edge_capture", "native_type_diagnostic"], "properties": {
+                "role": {"const": "solid"}, "edge_status": {"const": "mesh_boundary"}, "edges": {"minItems": 1}
+              }}
+            ]
           }
         }
       }

@@ -1,392 +1,395 @@
-"""F03 native dimensions, paper envelopes and exterior rails."""
+"""Semantic dimension chains for the assembly sheet F03."""
 from collections import defaultdict
 from math import ceil, fsum, ulp
+
 from reportlab.lib.units import mm
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import getAscentDescent, stringWidth
 
 from wf.capture import dot
-from wf.cote_primitives import AnnotationLayout
-from wf.dimensioning import extrema, structural_references, declared_references
+from wf.cote_primitives import AnnotationLayout, dimension_label
+from wf.dimensioning import declared_references, extrema, structural_references
 
 DIM_FONT = 5.5
 MODULE_FONT = 6
-PITCH = 3.6
-FRONT_PITCH = 5.5
+WORLD = ((1,0,0),(0,1,0),(0,0,1))
+LEVELS = ('constructive','module','modular','mount_level','overall')
+SOURCE = {
+    'dimension_annotations.AnnotationLayout':
+        '763e692496d3659699dfb1c4aeaec78cf86d913edf6d7b28aa39369897ec2373',
+    'cote_primitives.AnnotationLayout+dimension_label':
+        '16bc194e9d41193ce8379bd897f8a6a407b919c3f663e02b491b0f2bada7ab8b',
+    'model_views.visible_dimension_chain+view_layout (adapted; native station precedence)':
+        'f3762d8d7bdf94433d81db4b5ac12bf2638f1390bbc5836c36f18632ed6d6b0c',
+    'dimension_page_layout.dimension_envelope+fit_view_regions (adapted)':
+        '844e634b01f012e6f450f40614c17f1174bf19b8e597d12e07d46b01efe475fe',
+}
 
 
 def label_mm(value):
     text=f'{value:.2f}'.rstrip('0').rstrip('.')
-    return '0' if text=='-0' else text
+    return '0' if text=='-0' else text.replace('.',',')
 
 
 def common_scale(feasible):
-    denominator = 1 / feasible
-    for standard in (1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000):
-        if denominator <= standard <= denominator * 1.08:
-            return 1 / standard
-    return 1000 / ceil(denominator * 1000)
+    denominator=1/feasible
+    for standard in (1,2,5,10,20,25,50,100,200,500,1000):
+        if denominator<=standard<=denominator*1.08:
+            return 1/standard
+    return 1000/ceil(denominator*1000)
 
 
-def plan(geometry, grouping, basis, view, physical_envelope=False):
-    groups, unassigned = grouping
-    native = [(geometry.uids[k], edges, geometry.edge_indexes[k]) for k,_,_,edges in geometry]
-    roots = {uid:g for uid,g in groups.items() if g['parent'] is None}
-    world=((1,0,0),(0,1,0),(0,0,1))
-    root_bounds={uid:[extrema(g['members'],axis) for axis in world] for uid,g in roots.items()}
-    labels={uid:(g,0) for uid,g in roots.items()}
-    child_spans={}
-    front_axis=(1,0,0)
-    for uid,g in groups.items():
-        if g['parent'] in roots:
-            child_spans[uid]=extrema(g['members'],front_axis)
-    for uid,g in groups.items():
-        if g['parent'] not in roots:
+def coordinate(point):
+    return point['value']
+
+
+def connected(a,b):
+    # Bound floating error of two native/projected endpoints. Preserve both witnesses.
+    magnitude=max(map(abs,(*a['point'],*b['point'])))
+    return abs(coordinate(a)-coordinate(b))<=8*ulp(magnitude)
+
+
+def disjoint(a,b):
+    return coordinate(a[1])<=coordinate(b[0]) or connected(a[1],b[0])
+
+
+def overlap(a,b):
+    return not disjoint(a,b) and not disjoint(b,a)
+
+
+def sides_for_groups(groups):
+    limits={uid:tuple(extrema(g['members'],axis) for axis in WORLD) for uid,g in groups.items()}
+    roots=[uid for uid,g in groups.items() if not g['parent']]
+    sides={}
+    for uid in roots:
+        x,y,z=limits[uid]
+        below=[other for other in roots if other!=uid and overlap(x,limits[other][0])
+               and overlap(z,limits[other][2]) and disjoint(limits[other][1],y)
+               and coordinate(limits[other][1][0])<coordinate(y[0])]
+        sides[uid]=('above',dict(reason='separate higher envelope',compared_with=below)) if below else (
+            'below',dict(reason='no lower overlapping assembly proven'))
+    for uid in limits:
+        if uid in sides:
             continue
-        parent=roots[g['parent']]
-        low,high=[p['value'] for p in child_spans[uid]]
-        has_neighbor=any(other!=uid and groups[other]['parent']==g['parent'] and
-                         (pair[1]['value']<=low or high<=pair[0]['value'])
-                         for other,pair in child_spans.items())
-        if has_neighbor and {m[0] for m in g['members']}!={m[0] for m in parent['members']}:
-            labels[uid]=g,1
-    ranges = {uid:[extrema(g['members'], axis) for axis in basis] for uid,(g,_) in labels.items()}
-    geometric = [entry for entry, (_,role,_,_) in zip(native,geometry) if role in ('panel','profile','solid')]
-    bounds = [extrema(geometric or native, axis) for axis in basis]
-    drawing_bounds = [extrema(native, axis) for axis in basis]
-    origin = extrema(geometric or native, (0,1,0),(-1,0,0))[0]
-    items, redundant, candidates = [], [], []
-    seen = defaultdict(list)
-    # Compare at one representable step of the native witness coordinates.
-    # Printed precision and real gaps play no role in this comparison.
-    def same_span(a,b):
-        return all(abs(p['value']-q['value'])<=ulp(max(map(abs,(*p['point'],*q['point']))))
-                   for p,q in zip(a,b))
-    def add(scope, axis, pair, level, mandatory=False, datum=None):
-        lo,hi=(p['value'] for p in pair)
-        display=label_mm(hi-lo)
-        if hi<=lo:
-            return
-        row=dict(scope=scope,axis=axis,endpoints=pair,value_mm=hi-lo,display=display,level=level,
-                 priority='mandatory' if mandatory else 'useful',origin=datum,
-                 display_precision='up_to_0.01_mm; raw native endpoints retained')
-        key=(axis,datum)
-        for previous in seen[key]:
-            comparable=(previous['level']=='overall' and level in ('modular','constructive')
-                        or previous['level']==level=='constructive' and
-                        (previous['scope']==scope or scope.startswith('supported_panel_depth:')
-                         and previous['scope'].startswith('supported_panel_depth:'))
-                        or previous['level']=='modular' and level=='module' and scope in groups
-                        and groups[scope]['parent']==previous['scope']
-                        or previous['level']==level and level in ('module','modular')
-                        and (basis[axis]!=(1,0,0)) and scope in groups
-                        and previous['scope'] in groups
-                        and groups[scope]['parent']==groups[previous['scope']]['parent'])
-            precision_only=(display==previous['display'] and all(
-                label_mm(p['value'])==label_mm(q['value'])
-                for p,q in zip(pair,previous['endpoints'])))
-            if comparable and (same_span(pair,previous['endpoints']) or precision_only):
-                redundant.append(dict(row,represented_by=previous['scope'],
-                    reason='same_projected_interval_at_sheet_resolution',residuals_mm=[
-                        p['value']-q['value'] for p,q in zip(pair,previous['endpoints'])]))
-                return
-        seen[key].append(row)
-        items.append(row)
-    for axis,pair in enumerate(drawing_bounds if physical_envelope else bounds):
-        add('assembly',axis,pair,'overall',True)
-    for uid, span in ranges.items():
-        if uid not in roots:
-            continue
-        for axis,pair in enumerate(span):
-            primary = 'front' if basis[axis][2]==0 else 'top'
-            if view!=primary:
-                redundant.append(dict(scope=uid,axis=axis,endpoints=pair,level='modular',
-                                      represented_in=primary,reason='same_native_axis_and_module'))
-                continue
-            if view=='front' and axis==0:
-                lo,hi=[p['value'] for p in pair]
-                covered=[other for other in roots if other!=uid and
-                         max(lo,ranges[other][0][0]['value'])<min(hi,ranges[other][0][1]['value'])]
-                intervals=sorted((ranges[o][0][0]['value'],ranges[o][0][1]['value']) for o in covered)
-                reach=lo
-                for start,end in intervals:
-                    if start>reach and label_mm(start)!=label_mm(reach):
-                        break
-                    reach=max(reach,end)
-                if len(covered)>1 and reach>=hi:
-                    candidates.append(dict(scope=uid,axis=axis,endpoints=pair,priority='useful',
-                        reason='ansamblu suprapus în proiecție peste mai multe module; lățime secundară'))
-                    continue
-            add(uid,axis,pair,'modular',True)
-            if view=='front' and basis[axis]==(0,1,0) and len(roots)>1:
-                datum=dict(origin,value=dot(origin['point'],basis[axis]))
-                hull=root_bounds[uid]
-                supported=any(other!=uid and label_mm(other_hull[1][1]['value'])==label_mm(pair[0]['value'])
-                    and all(max(hull[j][0]['value'],other_hull[j][0]['value'])<
-                            min(hull[j][1]['value'],other_hull[j][1]['value']) for j in (0,2))
-                    for other,other_hull in root_bounds.items())
-                if not supported and pair[0]['value']>datum['value'] and label_mm(pair[0]['value']-datum['value'])!='0':
-                    add('assembly_base:'+uid,axis,(datum,pair[0]),'mount_level',True,datum='G0')
-    dimensions_by_level=defaultdict(list)
-    for uid,(g,depth) in labels.items():
-        for axis,pair in enumerate(ranges[uid]):
-            if view==('front' if basis[axis][2]==0 else 'top'):
-                dimensions_by_level[g['parent'],axis].append((uid,pair))
-    chains=[]
-    for (parent,axis),entries in dimensions_by_level.items():
-        ordered=sorted((dict(scope=uid,endpoints=pair) for uid,pair in entries),
-                       key=lambda row:row['endpoints'][0]['value'])
-        if not ordered:
-            continue
-        stations={p['value']:p for row in ordered for p in row['endpoints']}
-        for point in ranges[parent][axis] if parent else bounds[axis]:
-            stations.setdefault(point['value'],point)
-        points=sorted(stations)
-        spans=list(zip(points,points[1:]))
-        total=fsum(b-a for a,b in spans)
-        extent=points[-1]-points[0]
-        if abs(total-extent)>ulp(extent):
-            raise ValueError('Lanț F03 fără închidere numerică')
-        spans_report=[]
-        for a,b in spans:
-            owners=[row['scope'] for row in ordered
-                    if row['endpoints'][0]['value']<=a and row['endpoints'][1]['value']>=b]
-            spans_report.append(dict(start=stations[a],end=stations[b],modules=owners))
-            if not owners and label_mm(b-a)!='0':
-                before=[r for r in ordered if r['endpoints'][1]['value']==a]
-                after=[r for r in ordered if r['endpoints'][0]['value']==b]
-                if len(before)==len(after)==1:
-                    add('separation:'+before[0]['scope']+':'+after[0]['scope'],axis,
-                        (stations[a],stations[b]),'module' if parent else 'modular',mandatory=not parent)
-                else:
-                    candidates.append(dict(scope='module_gap',axis=axis,endpoints=(stations[a],stations[b]),
-                        priority='useful',reason='interval proiectat fără două repere de ansamblu determinate'))
-        chains.append(dict(axis=axis,parent=parent,extent_mm=extent,sum_mm=total,segments=spans_report))
+        parent=groups[uid]['parent']
+        while parent and parent not in sides:
+            parent=groups[parent]['parent']
         if parent:
-            for row in ordered:
-                add(row['scope'],axis,row['endpoints'],'module')
-    for uid,group in roots.items():
-        families=defaultdict(list)
-        for role,axis,pair in structural_references(geometry,group['members'],basis):
-            if role in ('clear_shelf_spacing','clear_upright_span','height_to_first_supported_panel',
-                        'supported_panel_edge_offset','supported_panel_depth','shelf_from_module_base'):
-                families[role,axis].append(pair)
-        for (role,axis),pairs in families.items():
-            if role=='height_to_first_supported_panel':
-                pairs=[min(pairs,key=lambda p:p[1]['value'])]
-            for pair in pairs:
-                if basis[axis]==(0,1,0) and view in ('left','right') and role in (
-                        'height_to_first_supported_panel','clear_shelf_spacing'):
-                    redundant.append(dict(scope=role+':'+uid,axis=axis,endpoints=pair,
-                                          level='constructive',represented_in='front',
-                                          reason='aceleași repere verticale ale ansamblului'))
-                    continue
-                if role=='supported_panel_edge_offset':
-                    candidates.append(dict(scope=role+':'+uid,axis=axis,endpoints=pair,priority='useful',
-                                           reason='diferență de muchii disponibilă; retragere de montaj neconfirmată'))
-                    continue
-                if role=='shelf_from_module_base':
-                    continue
-                if role=='supported_panel_depth' and view not in ('left','right'):
-                    continue
-                if role=='clear_upright_span' and view=='top':
-                    redundant.append(dict(scope=role+':'+uid,axis=axis,endpoints=pair,
-                                          level='constructive',represented_in='front',
-                                          reason='aceleași repere orizontale de compartimentare'))
-                    continue
-                if role=='clear_upright_span' and len(pairs)==1 and view=='front':
-                    candidates.append(dict(scope=role+':'+uid,axis=axis,endpoints=pair,priority='useful',
-                        reason='un singur gol interior; fără dovadă că lățimea este reper de montaj'))
-                    continue
-                if role=='supported_panel_depth' and view=='right':
-                    redundant.append(dict(scope=role+':'+uid,axis=axis,endpoints=pair,level='constructive',
-                                          represented_in='left',reason='aceleași repere native în proiecție opusă'))
-                    continue
-                add(role+':'+uid,axis,pair,'constructive')
-        if view in ('front','top'):
-            for axis in (0,1):
-                relevant=[pair[1] for (role,i),pairs in families.items() if i==axis and role in
-                          ('shelf_from_module_base',) for pair in pairs]
-                datum=dict(origin,value=dot(origin['point'],basis[axis]))
-                targets=[p for p in relevant if p['value']>datum['value']]
-                for target in ([max(targets,key=lambda p:p['value'])] if targets else []):
-                    add(uid,axis,(datum,target),'cumulative',datum='G0')
+            sides[uid]=(sides[parent][0],dict(reason='inside parent volume',inherited_from=parent))
+    return limits,sides
+
+
+def organize(rows):
+    """Build ordered, maximal non-overlapping chains without filling unknown gaps."""
+    lanes=[]
+    for row in sorted(rows,key=lambda r:tuple(map(coordinate,r['endpoints']))):
+        pair=row['endpoints']
+        lane=next((lane for lane in lanes if connected(lane[-1]['endpoints'][1],pair[0])),None)
+        if lane is None:
+            lane=[]
+            lanes.append(lane)
+        lane.append(row)
+    return lanes
+
+
+def plan(geometry,grouping,basis,view,physical_envelope=False):
+    groups,unassigned=grouping
+    all_members=[(geometry.uids[k],edges,geometry.edge_indexes[k]) for k,_,_,edges in geometry]
+    structural=[m for m,(_,role,_,_) in zip(all_members,geometry)
+                if role in ('panel','profile','solid')] or all_members
+    bounds=[extrema(all_members,axis) for axis in basis]
+    structure=[extrema(structural,axis) for axis in basis]
+    origin=extrema(structural,WORLD[1])[0]
+    limits,sides=sides_for_groups(groups)
+    roots=[uid for uid,g in groups.items() if not g['parent']]
+    rows=defaultdict(list)
+    redundant=[]
+    deferred=[]
+    seen={}
+
+    def add(uid,axis,pair,level,role,label='',mandatory=False,side=None,datum=None,provenance=None):
+        value=coordinate(pair[1])-coordinate(pair[0])
+        if value<=0 or connected(*pair):
+            return
+        if side is None:
+            side='left' if axis else 'below'
+        row=dict(scope=uid,endpoints=pair,value_mm=value,display=label_mm(value),
+                 display_precision='0.01 mm display; unrounded native witnesses retained',
+                 axis=axis,view=view,role=role,level=level,parent=groups.get(uid,{}).get('parent'),
+                 label=label,priority='mandatory' if mandatory else 'useful',side=side,
+                 side_evidence=provenance or dict(reason='primary view of axis'),origin=datum)
+        semantic='ordinate' if datum else role
+        token=(axis,semantic,tuple(p['uid'] for p in pair))
+        equivalent=next((r for r in seen.get(token,()) if
+                          all(connected(a,b) for a,b in zip(pair,r['endpoints']))),None)
+        if equivalent and not label:
+            redundant.append(dict(row,reason='same witnesses and dimensional purpose',represented_by=equivalent['scope']))
+            return
+        seen.setdefault(token,[]).append(row)
+        rows[axis,side,level,row['parent']].append(row)
+
+    overall_axes={'front':(0,1),'top':(1,),'left':(),'right':()}
+    for axis in overall_axes[view]:
+        add('assembly',axis,(bounds if physical_envelope else structure)[axis],
+            'overall','envelope',mandatory=True)
+
+    direct=defaultdict(list)
+    for uid,g in groups.items():
+        direct[g['parent']].append(uid)
+    if view=='front':
+        # Only distinct sibling envelopes establish module stations. A nested carrier
+        # superimposed on all peers is an internal component, not a division of frontage.
+        selected={None:roots}
+        for parent in roots:
+            children=direct[parent]
+            selected[parent]=[uid for uid in children if any(uid!=other and
+                not overlap(limits[uid][0],limits[other][0]) for other in children)]
+        for parent,uids in selected.items():
+            peers=defaultdict(list)
+            for uid in uids:
+                x,y,z=limits[uid]
+                side,reason=sides[uid]
+                g=groups[uid]
+                name=g.get('name') or g.get('designation') or ''
+                overall=next((r for r in rows.get((0,'below','overall',None),())
+                              if not r['label'] and all(connected(a,b) for a,b in zip(x,r['endpoints']))),None)
+                if parent is None and len(roots)==1 and side=='below' and overall:
+                    overall.update(label=name,label_scope=uid,side_evidence=reason)
+                    redundant.append(dict(scope=uid,endpoints=x,role='assembly_width',
+                                          reason='same frontage interval; label attached to overall dimension'))
+                else:
+                    add(uid,0,x,'module' if parent else 'modular','module_width' if parent else 'assembly_width',
+                        name,True,side,provenance=reason)
+                peers[side].append(uid)
+                if parent is None:
+                    if not all(connected(a,b) for a,b in zip(y,bounds[1])):
+                        add(uid,1,y,'modular','assembly_height',mandatory=True)
+                    datum=dict(origin,value=coordinate(origin))
+                    if side=='above' or (coordinate(y[0])>coordinate(datum) and not connected(y[0],datum)):
+                        supported=any(other!=uid and connected(limits[other][1][1],y[0])
+                                      and overlap(x,limits[other][0]) and overlap(z,limits[other][2]) for other in roots)
+                        if not supported:
+                            add('assembly_base:'+uid,1,(datum,y[0]),'mount_level','underside_elevation',
+                                mandatory=True,side='right',datum='G0',provenance=reason)
+            if parent is None:
+                for side,items in peers.items():
+                    items.sort(key=lambda uid:coordinate(limits[uid][0][0]))
+                    for a,b in zip(items,items[1:]):
+                        aa,bb=limits[a][0][1],limits[b][0][0]
+                        if coordinate(aa)<coordinate(bb) and not connected(aa,bb) and not any(
+                                c not in (a,b) and overlap((aa,bb),limits[c][0]) for c in items):
+                            add('separation:'+a+':'+b,0,(aa,bb),'modular','assembly_separation',
+                                mandatory=True,side=side)
+    if view=='top':
+        for uid in roots:
+            pair=tuple(sorted((dict(p,value=dot(p['point'],basis[1])) for p in limits[uid][2]),key=coordinate))
+            same_envelope=all(connected(a,b) for a,b in zip(pair,bounds[1]))
+            if same_envelope:
+                redundant.append(dict(scope=uid,endpoints=pair,role='assembly_depth',
+                                      reason='assembly spans the physical depth already dimensioned'))
+            elif len(roots)>1 or sides[uid][0]=='above':
+                add(uid,1,pair,'modular','assembly_depth')
+    detail_roles={'front':{'clear_upright_span','clear_shelf_spacing','height_to_first_supported_panel'},
+                  'top':{'supported_panel_edge_offset'},'left':{'supported_panel_depth'},'right':set()}
+    for uid in roots:
+        candidates=list(structural_references(geometry,groups[uid]['members'],basis))
+        for role,axis,pair in candidates:
+            if role not in detail_roles[view]:
+                continue
+            if role=='clear_upright_span' and sum(r==role for r,_,_ in candidates)==1:
+                continue
+            if role=='supported_panel_depth' and all(connected(a,b) for a,b in zip(pair,bounds[axis])):
+                continue
+            # A stationary opening is useful, but a second chain of optional intersecting
+            # offsets needs stronger mounting evidence.
+            if role=='supported_panel_edge_offset':
+                deferred.append(dict(scope=uid,role=role,endpoints=pair,priority='useful',
+                                     reason='paired native edges; mounting setback not independently verified'))
+                continue
+            add(role+':'+uid,axis,pair,'constructive',role,
+                side=sides[uid][0] if axis==0 and view=='front' else None)
     for row,axis,pair in declared_references(geometry,basis):
-        add(row['purpose'],axis,pair,row['level'],True,row.get('origin'))
+        add(row['purpose'],axis,pair,'mount_level' if row.get('origin') else 'constructive',
+            row['purpose'],mandatory=True,datum=row.get('origin'))
+
+    chains=[]
     rails={0:[],1:[]}
-    deferred=list(candidates)
-    for axis, stack in rails.items():
-        for level in ('constructive','installation','module','modular','relative_position','cumulative','mount_level','overall'):
-            lanes=[]
-            for row in sorted((r for r in items if r['axis']==axis and r['level']==level),
-                              key=lambda r:(r['endpoints'][0]['value'],r['endpoints'][1]['value'])):
-                a,b=[p['value'] for p in row['endpoints']]
-                lane=next((r for r in lanes if r[-1]['endpoints'][1]['value']<=a or
-                           label_mm(r[-1]['endpoints'][1]['value'])==label_mm(a)),None)
-                if level=='cumulative' and row['origin']=='G0':
-                    lane=next((r for r in lanes if r[0]['origin']=='G0'),lane)
-                if lane is None:
-                    if row['priority']=='useful' and len(lanes)>= (2 if level=='constructive' else 1):
-                        deferred.append(dict(row,reason='intervale utile suprapuse pe șinele disponibile'))
-                        continue
-                    lane=[]
-                    lanes.append(lane)
-                lane.append(row)
-            stack.extend(lanes)
-    placement={}
-    counts={}
+    for (axis,side,level,parent),items in sorted(rows.items(),key=lambda item:LEVELS.index(item[0][2])):
+        organized=organize(items)
+        # Disjoint chains can share a physical rail without implying adjacency.
+        physical=[]
+        for chain in organized:
+            start,end=chain[0]['endpoints'][0],chain[-1]['endpoints'][1]
+            extent=coordinate(end)-coordinate(start)
+            total=fsum(r['value_mm'] for r in chain)
+            if abs(extent-total)>16*max(1,len(chain))*ulp(max(map(abs,(*start['point'],*end['point'])))):
+                raise ValueError('F03: lanț incompatibil cu stațiile native')
+            chain_id=f'{view}:{len(chains)+1}'
+            for row in chain:
+                row['chain_id']=chain_id
+            info=dict(id=chain_id,axis=axis,side=side,level=level,parent=parent,rows=chain,
+                stations=[start,*[r['endpoints'][1] for r in chain]],extent_mm=extent,sum_mm=total,
+                segments=[dict(start=r['endpoints'][0],end=r['endpoints'][1],modules=[r['scope']]) for r in chain])
+            chains.append(info)
+            rail=next((rail for rail in physical if disjoint(rail[-1]['endpoints'],(start,end))),None)
+            if rail is None:
+                rail=[]
+                physical.append(rail)
+            rail.extend(chain)
+        rails[axis].extend(physical)
+    return dict(rails=rails,chains=chains,bounds=bounds,structural_bounds=structure,origin=origin,
+                deferred=deferred,redundant=redundant,unassigned=unassigned,view=view,
+                reserve=measure_envelope(rails))
+
+
+def rail_metrics(rail,font=None,label_font=None):
+    if font:
+        a,d=getAscentDescent(font,DIM_FONT)
+        la,ld=getAscentDescent(label_font or font,MODULE_FONT)
+    else:
+        a,d,la,ld=4.5,-1.3,4.7,-1.4
+    label_rows=2 if any(r['label'] for r in rail) else 0
+    return (a-d)/mm+2.6, (la-ld)/mm+1.35, label_rows
+
+
+def measure_envelope(rails,font=None,label_font=None):
+    sizes={'left':4.,'right':4.,'above':4.,'below':7.}
     for axis,lanes in rails.items():
-        counts[axis]=[0,0]
-        for lane_index,lane in enumerate(lanes):
-            level=lane[0]['level']
-            bank=int(axis==1 and level=='mount_level' or
-                     len(lanes)>4 and level in ('constructive','installation')
-                     and counts[axis][0]>counts[axis][1])
-            index=counts[axis][bank]
-            placement[axis,lane_index]=(bank,index)
-            counts[axis][bank]+=1
-    (under,above),(before,after)=(counts[0],counts[1])
-    pitch=FRONT_PITCH if view=='front' and roots else PITCH
-    sides = (5+PITCH*before, 4+pitch*above, 4+PITCH*after,
-             9+pitch*under+(5*(1+max((depth for _,depth in labels.values()),default=0)) if view=='front' and roots else 0))
-    return dict(rails=rails,reserve=sides,bounds=drawing_bounds,structural_bounds=bounds,labels=labels,ranges=ranges,origin=origin,
-                rail_placement=placement,redundant=redundant,deferred=deferred,unassigned=unassigned,
-                chains=chains,view=view,horizontal_pitch=pitch)
+        for rail in lanes:
+            number,label,rows=rail_metrics(rail,font,label_font)
+            sizes[rail[0]['side']]+=number+label*rows
+    return tuple(sizes[k] for k in ('left','above','right','below'))
 
 
-def annotate(canvas, plan, basis, segments, place, box, font, py, label_font=None):
-    page=AnnotationLayout((box.x*mm,py(box.top+box.height-4),(box.x+box.width)*mm,py(box.top)))
-    xy=lambda p:(p[0]*mm,py(p[1]))
-    point=lambda d:place(tuple(dot(d['point'],a) for a in basis))
-    x,y=plan['bounds']
-    left, top=place((x[0]['value'],y[1]['value']))
-    right,bottom=place((x[1]['value'],y[0]['value']))
-    dimensions, labels=[],[]
-    deferred=list(plan['deferred'])
-    crosses=set()
-    canvas.saveState()
-    canvas.setStrokeGray(.33)
-    canvas.setFillGray(.20)
-    canvas.setLineWidth(.10*mm)
-    canvas.setFont(font,DIM_FONT)
-    datum=plan['origin']
-    cumulative=any(r['origin']=='G0' for lanes in plan['rails'].values() for lane in lanes for r in lane)
+def arrange(plan,basis,place,box,font,py,label_font):
+    ledger=AnnotationLayout((box.x*mm,py(box.top+box.height-4),
+                             (box.x+box.width)*mm,py(box.top)))
+    dimensions,labels,strokes,unplaced=[],[],[],list(plan['deferred'])
+    (x0,y0),(x1,y1)=place((coordinate(plan['bounds'][0][0]),coordinate(plan['bounds'][1][1]))),place(
+                         (coordinate(plan['bounds'][0][1]),coordinate(plan['bounds'][1][0])))
+    edges={'above':y0,'below':y1,'left':x0,'right':x1}
+    offsets=dict.fromkeys(edges,1.3)
+    inward={'above':-1,'below':1,'left':-1,'right':1}
+
+    def position(p,axis):
+        return place(tuple(dot(p['point'],v) for v in basis))[axis]
+
+    def box_for(text,x,y,face,size,vertical=False):
+        a,d=getAscentDescent(face,size)
+        half=stringWidth(text,face,size)/2
+        xx,yy=x*mm,py(y)
+        return (xx-a,yy-half,xx-d,yy+half) if vertical else (xx-half,yy+d,xx+half,yy+a)
+
     for axis,lanes in plan['rails'].items():
-        for i,lane in enumerate(lanes):
-            bank,index=plan['rail_placement'][axis,i]
-            edge=((left,right) if axis else (bottom,top))[bank]
-            sign=(-1 if axis else 1)*(-1 if bank else 1)
-            rail=edge+sign*(3.6+(PITCH if axis else plan['horizontal_pitch'])*index)
-            origin_lane=lane[0]['origin']=='G0'
-            if origin_lane:
-                a=point(lane[0]['endpoints'][0])[axis]
-                b=point(max(lane,key=lambda r:r['endpoints'][1]['value'])['endpoints'][1])[axis]
-                p,q=(((rail,a),(rail,b)) if axis else ((a,rail),(b,rail)))
-                canvas.line(*xy(p),*xy(q))
-                ox,oy=xy((rail-1,a) if axis else (a,rail-.85))
-                canvas.saveState()
-                canvas.translate(ox,oy)
-                if axis:
-                    canvas.rotate(90)
-                r=page.text_box(canvas,0,0,'0',True)
-                if page.fits(r):
-                    canvas.drawCentredString(0,0,'0')
-                    page.reserve(r)
-                else:
-                    deferred.append(dict(scope='G0',axis=axis,priority='mandatory',
-                                         reason='originea cumulativă nu încape pe șină'))
-                canvas.restoreState()
-            for row in lane:
-                a,b=map(point,row['endpoints'])
-                a,b=sorted((a[axis],b[axis]))
-                text=(row['origin']+' · ' if row['origin'] and row['origin']!='G0' else '')+row['display']
-                ordinate=row['level'] in ('cumulative','mount_level') and row['origin']=='G0'
-                middle=point(row['endpoints'][1])[axis] if ordinate else (a+b)/2
-                width=stringWidth(text,font,DIM_FONT)/mm
-                # Retain the line for a short mandatory span and offset the number.
-                along=middle
-                if not ordinate and b-a<width+.9:
-                    along=b+width/2+1
-                if axis:
-                    tx,ty=xy((rail-1,along))
-                else:
-                    tx,ty=xy((along,rail-.85))
-                canvas.saveState()
-                canvas.translate(tx,ty)
-                if axis:
-                    canvas.rotate(90)
-                r=page.text_box(canvas,0,0,text,True)
-                canvas.restoreState()
-                unresolved = (row['level']=='constructive' and b-a<.48*2)
-                if row['display']=='0' or unresolved or not page.fits(r):
-                    deferred.append(dict(row,reason='span sub precizia de afișare' if row['display']=='0'
-                                         else 'interval constructiv sub distanța dintre marcaje; semantica rostului rămâne deschisă' if unresolved
-                                         else 'valoarea și marcajele depășesc intervalul liber al șinei'))
+        for rail in lanes:
+            number,label_gap,label_rows=rail_metrics(rail,font,label_font)
+            side=rail[0]['side']
+            sign=inward[side]
+            line=edges[side]+sign*offsets[side]
+            offsets[side]+=number+label_gap*label_rows
+            checkpoint=None
+            blocked_chain=None
+            for index,row in enumerate(rail):
+                key=row['chain_id']
+                if key==blocked_chain:
                     continue
-                page.reserve(r)
-                p,q=(((rail,a),(rail,b)) if axis else ((a,rail),(b,rail)))
-                if not ordinate:
-                    canvas.line(*xy(p),*xy(q))
+                if index==0 or rail[index-1]['chain_id']!=key:
+                    checkpoint=(index,len(ledger.boxes),len(dimensions),len(labels),len(strokes))
+                a,b=sorted(position(p,axis) for p in row['endpoints'])
+                center=(a+b)/2
+                n=(line+sign*1.55,center) if axis else (center,line+sign*1.65)
+                r=box_for(row['display'],*n,font,DIM_FONT,bool(axis))
+                reason=None
+                tag=None
+                if not ledger.fits(r):
+                    reason='numeric text overlaps another annotation or view boundary'
+                elif row['label']:
+                    for lane in range(label_rows):
+                        at=(center,line+sign*(number+.2+lane*label_gap))
+                        tagbox=box_for(row['label'],*at,label_font,MODULE_FONT)
+                        if ledger.fits(tagbox) and not ledger.overlaps(tagbox,r):
+                            tag=(at,tagbox)
+                            break
+                    if tag is None:
+                        reason='associated label does not fit on the chain band'
+                if reason:
+                    begin,rstart,dstart,lstart,sstart=checkpoint
+                    for member in rail[begin:]:
+                        if member['chain_id']!=key:
+                            break
+                        unplaced.append(dict(member,reason=reason,lane_mm=line,
+                                             blocked_by_scope=row['scope']))
+                    del ledger.boxes[rstart:]
+                    del dimensions[dstart:]
+                    del labels[lstart:]
+                    del strokes[sstart:]
+                    blocked_chain=key
+                    continue
+                ledger.reserve(r)
+                dimensions.append(dict(row,lane_mm=line,text_position=n,text_box=r))
+                if tag:
+                    ledger.reserve(tag[1])
+                    labels.append(dict(uid=row.get('label_scope',row['scope']),label=row['label'],position=tag[0],
+                                       text_box=tag[1],lane_mm=line,side=side,chain_id=key))
+                rail_points=((line,a),(line,b)) if axis else ((a,line),(b,line))
+                strokes.append(('rail',*rail_points))
                 for v in (a,b):
-                    marker=(axis,round(v,9),rail)
-                    if marker in crosses:
-                        continue
-                    crosses.add(marker)
-                    px,py_=(rail,v) if axis else (v,rail)
-                    end=(edge+sign*.6,v) if axis else (v,edge+sign*.65)
-                    canvas.setStrokeGray(.62)
-                    canvas.line(*xy(end),*xy((px,py_)))
-                    canvas.setStrokeGray(.33)
-                    canvas.line(*xy((px-.48,py_+.48)),*xy((px+.48,py_-.48)))
-                if along!=middle:
-                    p,q=(((rail,b),(rail,along+width/2)) if axis else ((b,rail),(along+width/2,rail)))
-                    canvas.line(*xy(p),*xy(q))
-                canvas.saveState()
-                canvas.translate(tx,ty)
-                if axis:
-                    canvas.rotate(90)
-                canvas.drawCentredString(0,0,text)
-                canvas.restoreState()
-                dimensions.append(dict(row,lane_mm=rail))
-    canvas.setFont(label_font or font,MODULE_FONT)
-    envelopes={uid:(place((r[0][0]['value'],r[1][1]['value'])),place((r[0][1]['value'],r[1][0]['value'])))
-               for uid,r in plan['ranges'].items()}
-    frontal_roots=plan['labels'] if plan['view']=='front' else {}
-    overall_rails=[row['lane_mm'] for row in dimensions if row['axis']==0 and row['level']=='overall']
-    label_top=max([bottom,*overall_rails])+3
-    for uid,(g,depth) in frontal_roots.items():
-        name=' '.join((g['name'] or g['designation'] or '').split())
-        if not name:
+                    x,y=(line,v) if axis else (v,line)
+                    witness=(edges[side],v) if axis else (v,edges[side])
+                    strokes.append(('witness',witness,(x,y)))
+                    strokes.append(('tick',(x-.45,y+.45),(x+.45,y-.45)))
+    return dimensions,labels,strokes,unplaced,ledger.boxes
+
+
+def draw_strokes(canvas,strokes,obstacles,py):
+    """Use the Cote line/obstacle test for witness gaps at occupied text boxes."""
+    seen=set()
+    for kind,a,b in strokes:
+        p=(a[0]*mm,py(a[1]))
+        q=(b[0]*mm,py(b[1]))
+        key=(kind,*sorted((p,q)))
+        if key in seen:
             continue
-        (a,_),(c,_)=envelopes[uid]
-        own=[row['lane_mm'] for row in dimensions if row['axis']==0 and row['scope']==uid]
-        anchor=max(own) if own else None
-        target=(anchor+(2.8 if anchor>=bottom else -2.8)) if anchor is not None else label_top+depth*5
-        trial=(target,target+(1.1 if target>=bottom else -1.1),
-               label_top+depth*5,top-4)
-        for y in trial:
-            px,py_=xy(((a+c)/2,y))
-            r=page.text_box(canvas,px,py_,name,True)
-            if r[1]<py(top) and r[3]>py(bottom):
-                continue
-            if not page.fits(r):
-                continue
-            if any(row['axis']==0 and r[1]<=py(row['lane_mm'])<=r[3]
-                   and min(point(p)[0] for p in row['endpoints'])*mm<r[2]
-                   and max(point(p)[0] for p in row['endpoints'])*mm>r[0]
-                   for row in dimensions):
-                continue
-            canvas.setStrokeGray(.58)
-            canvas.rect(r[0]-.6,r[1],r[2]-r[0]+1.2,r[3]-r[1],stroke=1,fill=0)
-            canvas.drawCentredString(px,py_,name)
-            page.reserve(r)
-            labels.append(dict(uid=uid,label=name))
-            break
-        else:
-            deferred.append(dict(scope=uid,label=name,priority='useful',reason='fără interval exterior exclusiv și liber'))
-    canvas.restoreState()
-    return dict(dimensions=dimensions,labels=labels,deferred=deferred,redundancies=plan['redundant'],
-                geometric_origin=dict(id='G0',native=datum,visible=cumulative),
-                structural_bounds=plan['structural_bounds'],
-                physical_bounds=plan['bounds'],
-                chains=plan['chains'],
-                undimensioned_module_members=plan['unassigned'])
+        seen.add(key)
+        canvas.setStrokeGray(136/255 if kind=='witness' else 85/255)
+        canvas.setLineWidth((.08 if kind=='witness' else .10)*mm)
+        if kind!='witness':
+            canvas.line(*p,*q)
+            continue
+        axis=0 if p[1]==q[1] else 1
+        lo,hi=sorted((p[axis],q[axis]))
+        gaps=sorted((r[axis]-.55,r[2+axis]+.55) for r in obstacles
+                    if AnnotationLayout.stroke_hits_box(p,q,r,padding=.55))
+        for u,v in gaps+[(hi,hi)]:
+            if u>lo:
+                a1,b1=list(p),list(p)
+                a1[axis],b1[axis]=lo,min(u,hi)
+                canvas.line(*a1,*b1)
+            lo=max(lo,v)
+            if lo>=hi:
+                break
+
+
+def annotate(canvas,plan,basis,segments,place,box,font,py,label_font=None,*,dry=False):
+    label_font=label_font or font
+    dimensions,labels,strokes,unplaced,obstacles=arrange(plan,basis,place,box,font,py,label_font)
+    if not dry:
+        canvas.saveState()
+        draw_strokes(canvas,strokes,obstacles,py)
+        canvas.setFillGray(85/255)
+        for row in dimensions:
+            x,y=row['text_position']
+            canvas.saveState()
+            canvas.setFont(font,DIM_FONT)
+            canvas.translate(x*mm,py(y))
+            if row['axis']:
+                canvas.rotate(90)
+            dimension_label(canvas,0,0,row['display'],())
+            canvas.restoreState()
+        canvas.setFont(label_font,MODULE_FONT)
+        for tag in labels:
+            dimension_label(canvas,tag['position'][0]*mm,py(tag['position'][1]),tag['label'],())
+        canvas.restoreState()
+    return dict(dimensions=dimensions,labels=labels,deferred=unplaced,redundancies=plan['redundant'],
+                chains=plan['chains'],geometric_origin=plan['origin'],structural_bounds=plan['structural_bounds'],
+                physical_bounds=plan['bounds'],reserve_mm=plan['reserve'],unassigned=plan['unassigned'],
+                transferred_sources=SOURCE)

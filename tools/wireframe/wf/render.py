@@ -243,22 +243,21 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         started=perf_counter()
         layout_seconds=started-layout_start
         sheet_cameras=cameras
-        if sheet=='02' and f02 and f02[2].get('mode')=='native_geometry':
-            from math import radians, sin, cos
-            sy,cy=sin(radians(-20)),cos(radians(-20))
-            sx,cx=sin(radians(20)),cos(radians(20))
-            sheet_cameras=dict(cameras,iso=((cy,0,sy),(sx*sy,cx,-sx*cy)))
         projected={key:project(f02[0] if sheet=='02' and f02 else objects,sheet_cameras[key],None if trace is None else
-                   lambda segment,category,refs,k=key:trace(sheet,k,segment,category,refs)) for key in keys}
+                   lambda segment,category,refs,k=key:trace(sheet,k,segment,category,refs),
+                   architectural=sheet=='03') for key in keys}
         projection_seconds=perf_counter()-started
         layout_start=perf_counter()
         if sheet=='03':
             from wf.dimensioning import dimension_groups
-            from wf.f03 import annotate, plan, common_scale
+            from wf.f03 import annotate, plan, common_scale, measure_envelope
             groups=dimension_groups(objects)
             dimension_plans={key:plan(objects,groups,cameras[key],key,physical_envelope=True)
                              for key in keys}
-            reservations={key:dimension_plans[key]['reserve'] for key in keys}
+            reservations={key:measure_envelope(dimension_plans[key]['rails'],font,fonts['medium'])
+                          for key in keys}
+            for key in keys:
+                dimension_plans[key]['reserve']=reservations[key]
             boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
         slots={}
         for key in keys:
@@ -267,9 +266,24 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             slots[key]=(annotation_slot(box,reservations.get(key,(13,4,11,10)))
                         if sheet=='03' else box.inset(2))
         scale=fit(slots,{key:value[0] for key,value in projected.items()}) if keys else None
+        iso_reference=report.get('01',{}).get('projections',{}).get('iso')
+        shared_frame=bool(sheet=='02' and f02 and iso_reference and
+                          tuple(iso_reference['projected_bounds_mm'])==tuple(projected['iso'][0]))
+        if shared_frame:
+            slots['iso']=Box(**iso_reference['slot'])
+            scale=iso_reference['scale_mm_per_mm']
         if sheet=='03':
-            # Round the denominator upward so the printed scale is the one used.
             scale=common_scale(scale)
+            planned_annotations={}
+            for key,(bounds,segments) in projected.items():
+                planned_annotations[key]=annotate(
+                    c,dimension_plans[key],cameras[key],segments,placement(slots[key],bounds,scale),
+                    boxes[key],font,py,label_font=fonts['medium'],dry=True)
+            unplaced=[f"{key}: {row['scope']} ({row.get('display', '')}) — {row['reason']}"
+                      for key,report in planned_annotations.items() for row in report['deferred']
+                      if row['priority']=='mandatory']
+            if unplaced:
+                raise ValueError('F03: cote obligatorii fără loc pe A4 la scara comună: '+ '; '.join(unplaced))
         if sheet=='01' and catalogs:
             x0,y0,x1,y1=projected['iso'][0]
             if max(x1-x0,y1-y0)*scale < f01.get('min_iso_draw_mm',50):
@@ -285,11 +299,15 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 slot=slots[key]
                 texture_layer(c,f02,sheet_cameras[key],to_page,
                               (slot.x,slot.top,slot.x+slot.width,slot.top+slot.height),py)
-            for principal,gray,width in ((False,.60,.13),(True,0,.20)):
+            styles=(('hidden_hardware',196/255,.08),('hidden',170/255,.10),
+                    ('unproven',.52,.12),('visible',68/255,.15),('silhouette',34/255,.25)) if sheet=='03' else (
+                    (False,.60,.13),(True,0,.20))
+            for principal,gray,width in styles:
                 p=c.beginPath()
                 found=False
                 for (a,b),main in segments.items():
-                    if main==principal and (not visible_only or (a,b) in segments.visible):
+                    category=segments.styles[(a,b)] if sheet=='03' else main
+                    if category==principal and (not visible_only or (a,b) in segments.visible):
                         x,y=to_page(a)
                         p.moveTo(x*mm,py(y))
                         x,y=to_page(b)
@@ -303,6 +321,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                        'principal':sum(segments.values()),'secondary':len(segments)-sum(segments.values()),
                        'visibility':segments.diagnostic,'slot':asdict(slots[key]),
                        'paper_corners_mm':[to_page((bounds[0],bounds[3])),to_page((bounds[2],bounds[1]))]}
+            if sheet=='02' and f02:
+                draw[key]['framing_reference']='F01 exact common frame' if shared_frame else 'same camera; independent fit'
             if sheet=='03':
                 region=boxes[key]
                 draw[key]['annotations']=annotate(c,dimension_plans[key],cameras[key],segments,to_page,
