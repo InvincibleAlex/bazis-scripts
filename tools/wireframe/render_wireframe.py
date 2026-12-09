@@ -25,13 +25,11 @@ from wf.articles import (catalog, from_capture, public_report, apply_candidate_p
 
 
 def project_header(source, today=None):
-    """Header text from the BAZIS order fields: project, order and export date."""
+    """Header text 'Proiect <order>/<date>': BAZIS order number (code, else name) and export date."""
     order=source.get('order') if isinstance(source.get('order'),dict) else {}
-    name=str(order.get('name') or '').strip()
-    code=str(order.get('code') or '').strip()
-    parts=[f'Proiect {name}' if name else '',f'Comandă {code}' if code else '',
-           (today or datetime.now()).strftime('%d.%m.%Y')]
-    return ' · '.join(part for part in parts if part)
+    number=str(order.get('code') or '').strip() or str(order.get('name') or '').strip()
+    date=(today or datetime.now()).strftime('%d.%m.%Y')
+    return f'Proiect {number}/{date}' if number else f'Proiect {date}'
 
 
 def console_event(message):
