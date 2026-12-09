@@ -430,22 +430,8 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
 
 
 def hardware_title(articles):
-    makers={}
-    for article in articles['sections']['hardware']:
-        visual=article['visual']
-        proof=visual.get('proof') or {}
-        pair=(proof.get('checks') or {}).get('manufacturer',[])
-        documented=[pair[0]] if len(pair)==2 and pair[0] and pair[0]==pair[1] else []
-        if visual.get('method')=='verified_local_hardware_image' and proof.get('manufacturer'):
-            documented.append(proof['manufacturer'])
-        for maker in [*article.get('manufacturers',[]),*documented]:
-            normalized=' '.join(maker.upper().split())
-            if normalized:
-                makers.setdefault(normalized.casefold(),normalized)
-    names=sorted(makers.values())
-    if not names:
-        return 'FERONERIE'
-    return 'FERONERIE PREMIUM — '+(' ȘI '.join([', '.join(names[:-1]),names[-1]]) if len(names)>1 else names[0])
+    # Fixed F1 heading; manufacturers are no longer appended to the title.
+    return 'FERONERIE PREMIUM'
 
 
 def public_report(value):

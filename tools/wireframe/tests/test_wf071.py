@@ -24,7 +24,7 @@ class Wireframe071Tests(unittest.TestCase):
         self.assertEqual([r['code'] for r in contents['sections']['hardware']],['K1'])
         self.assertEqual(contents['sections']['hardware'][0]['quantities'],[{'value':'6','unit':'set'}])
         self.assertEqual(contents['commercial_reconciliation']['native_only'][0]['uids'],['917'])
-        self.assertEqual(hardware_title(contents),'FERONERIE PREMIUM — MAKER X')
+        self.assertEqual(hardware_title(contents),'FERONERIE PREMIUM')
 
     def test_target_300_dpi_with_alpha_and_without_upsampling(self):
         original=BytesIO()
