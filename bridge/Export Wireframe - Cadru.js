@@ -450,7 +450,6 @@
         var textures=resource(cfg.textures);
         visualArgs=['--f01-type','A','--texture-root',textures,
         '--library-share',textures,
-            '--f01-catalog-index',resource(cfg.catalog),
             '--f01-editorial-register',path.join(root,'resources','f01-decor-evidence.json')];
     }
     if(sheets.indexOf('02')!==-1 && !visualArgs.length){
