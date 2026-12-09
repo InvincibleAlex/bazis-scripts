@@ -44,5 +44,5 @@ class Wireframe071Tests(unittest.TestCase):
             layout=sheet_boxes(sheet,lambda *_:4,{'bottom_mm':14})
             self.assertNotIn('footer',layout)
             self.assertLessEqual(max(b.top+b.height for b in layout.values()),283)
-            if sheet!='03':
-                self.assertGreaterEqual(layout['identity'].top,40)
+            # Only F1 keeps the 40 mm Pages reservation.
+            self.assertGreaterEqual(layout['identity'].top,40 if sheet=='01' else 10)
