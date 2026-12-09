@@ -19,6 +19,13 @@ class CapacityError(ValueError):
     pass
 
 
+class Page(dict):
+    """Sections of one F1 page. `continued` names sections that started on an earlier page."""
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.continued=set()
+
+
 ART_HEIGHT={'materials':9,'edges':4,'hardware':10}
 LAYOUTS={
     'editorial':dict(head=8,pad=3,leading=1.18,missing=None,card=29),
@@ -143,8 +150,43 @@ def raster_image(data, width_mm, height_mm, cover, cache_dir=None):
     return ImageReader(stream),width_mm,height_mm
 
 
+def paginate(page,mode,first_mm,next_mm):
+    """Split measured sections over F1 and continuation pages, keeping whole card rows."""
+    head=LAYOUTS[mode]['head']
+    pages=[Page()]
+    free=first_mm
+    for section,rows in page.items():
+        if not rows:
+            if free<head:
+                pages.append(Page())
+                free=next_mm
+            pages[-1][section]=[]
+            free-=head
+            continue
+        index=0
+        while index<len(rows):
+            height=rows[index][0]
+            if head+height>next_mm:
+                raise CapacityError(f'D09: un rând din {section} nu încape nici pe o pagină de continuare.')
+            if head+height>free:
+                pages.append(Page())
+                free=next_mm
+            current=pages[-1]
+            if section in current:
+                raise AssertionError('section split inside one page')
+            current[section]=[]
+            if index:
+                current.continued.add(section)
+            free-=head
+            while index<len(rows) and rows[index][0]<=free:
+                current[section].append(rows[index])
+                free-=rows[index][0]
+                index+=1
+    return pages
+
+
 def plan(catalog,font,factor,min_iso=85,min_font=7.8,min_card=21,mode="editorial",typography=None,
-         full_visuals=False,hardware_fonts=None,section_span_mm=220):
+         full_visuals=False,hardware_fonts=None,section_span_mm=220,continuation_span_mm=None):
     typography=typography or {}
     style={**LAYOUTS[mode],**typography.get('spacing',{})}
     sizes={role:typography.get(role,7.8*factor) for role in ('name','code','attr','missing','native')}
@@ -171,10 +213,12 @@ def plan(catalog,font,factor,min_iso=85,min_font=7.8,min_card=21,mode="editorial
     available=section_span_mm-min_iso
     required=section_height(page,mode)
     if required>available:
+        if continuation_span_mm:
+            return paginate(page,mode,available,continuation_span_mm),sizes if typography else sizes["name"],leading
         counts=', '.join(f'{key}={len(catalog["sections"][key])}' for key in SECTIONS)
         raise CapacityError(f'D09: F01 depășește o pagină lizibilă. Centralizatoare {required:.1f} mm, '
                          f'disponibil {available:.1f} mm cu izometrie minimă {min_iso:g} mm ({counts}).')
-    return [page],sizes if typography else sizes["name"],leading
+    return [Page(page)],sizes if typography else sizes["name"],leading
 
 
 def section_height(page,mode='editorial'):
@@ -191,6 +235,8 @@ def draw(page,c,font,size,leading,catalog,top,py,rule,text,mode='editorial',full
         area=Box(10,top,190,heading)
         rule(area)
         title=catalog.get('titles',{}).get(section,SECTIONS[section])
+        if section in getattr(page,'continued',()):
+            title+=' (continuare)'
         status=''
         if not rows:
             status='Date indisponibile'

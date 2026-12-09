@@ -212,8 +212,10 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     catalogs=editorial.plan(articles,font,text_scale,f01.get('min_iso_mm',85),
                             type_profile.get('minimum',5) if type_profile else f01.get('min_font_pt',7.8),
                             f01.get('min_card_mm',21),mode,type_profile,full_visuals,
-                            hardware_fonts=fonts,section_span_mm=content_bottom-iso_top-9
+                            hardware_fonts=fonts,section_span_mm=content_bottom-iso_top-9,
+                            continuation_span_mm=content_bottom-iso_top
                             ) if articles is not None and '01' in sheets else None
+    f01_pages=len(catalogs[0]) if catalogs else 1
     for sheet in sheets:
         if progress:
             progress('Generarea planșei F'+sheet)
@@ -229,7 +231,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 boxes.pop(section)
         info=boxes['identity']
         rule(info)
-        text('Ansamblu Mobilier / '+IDENTITY[sheet],info,5,9,right=True,role='demi')
+        text('Ansamblu Mobilier / '+IDENTITY[sheet]+(f' — 1/{f01_pages}' if sheet=='01' and f01_pages>1 else ''),
+             info,5,9,right=True,role='demi')
         if sheet=='03':
             text(source.get('label') or 'Model',Box(info.x,info.top,94,info.height),5,10)
         if sheet=='01':
@@ -397,6 +400,33 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             report[sheet]['materiality']=f02[2]
             report[sheet]['materiality']['timings']['vector_projection_visibility_s']=projection_seconds
         c.showPage()
+        if sheet=='01' and f01_pages>1:
+            # Lists that do not fit on F1 continue on extra pages, before F2.
+            batch,size,leading=catalogs
+            for number,page in enumerate(batch[1:],2):
+                if progress:
+                    progress(f'F01: pagina de continuare {number} din {f01_pages}')
+                pdf_start=perf_counter()
+                extra=sheet_boxes('01',measure,pages)
+                info=extra['identity']
+                rule(info)
+                text(f'Ansamblu Mobilier / {IDENTITY["01"]} — {number}/{f01_pages}',info,5,9,right=True,role='demi')
+                cells=editorial.draw(page,c,font,size,leading,articles,iso_top,py,rule,text,mode,full_visuals,
+                                     hardware_fonts=fonts,raster_cache=raster_cache)
+                if debug:
+                    c.setStrokeColorRGB(.08,.48,.71)
+                    c.setLineWidth(.15*mm)
+                    c.setDash(2,2)
+                    for box in [info,*cells.values()]:
+                        c.rect(box.x*mm,py(box.top+box.height),box.width*mm,box.height*mm,fill=0)
+                    c.setDash()
+                report[f'01.{number}']={'boxes':{'identity':asdict(info)},
+                    'item_boxes':{k:asdict(v) for k,v in cells.items()},'projections':{},
+                    'continuation_of':'01','continued_sections':sorted(page.continued),
+                    'editorial':{key:{'rows':len(rows),'height_mm':editorial.LAYOUTS[mode]['head']+sum(h for h,_ in rows)}
+                                 for key,rows in page.items()},
+                    'pdf_draw_seconds':perf_counter()-pdf_start}
+                c.showPage()
     output_start=perf_counter()
     if progress:
         progress('Finalizarea documentului PDF')
