@@ -380,13 +380,17 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
         else:
             previews={r['bazis_thumbnail'] for r in rows if r.get('bazis_thumbnail')}
             thumbnail=None
-            explicit=library.explicit_visual(section,name,code,variant) if library and section=='hardware' else None
-            if len(previews)==1 and not explicit:
+            # The picture set in the BAZIS database comes first; the editorial register
+            # is only a fallback when the database has no usable picture.
+            if len(previews)==1:
                 thumbnail=library.read_visual(previews) if library else visual(texture_root,previews)
-            if explicit:
-                asset=explicit
-            elif thumbnail and thumbnail['status']=='verified':
+            explicit=None
+            if not (thumbnail and thumbnail['status']=='verified'):
+                explicit=library.explicit_visual(section,name,code,variant) if library and section=='hardware' else None
+            if thumbnail and thumbnail['status']=='verified':
                 asset=dict(thumbnail,method='bazis_material_id_texture')
+            elif explicit:
+                asset=explicit
             else:
                 asset=library.resolve(section,name,code,paths,variant) if library else visual(texture_root,paths)
             if asset['status']!='verified':
