@@ -10,7 +10,7 @@ from render_wireframe import project_header
 from test_wf02 import box, capture
 from test_wf08 import big
 from wf.capture import normalize
-from wf.layout import brand_box, content_top
+from wf.layout import brand_box, content_top, footer_box
 from wf.render import render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +55,33 @@ class BrandHeaderTests(unittest.TestCase):
             self.assertIn('Proiect Test · Comanda 7 · 09.12.2026', text)
         # The large Pages reservation is gone: F1 starts right under the header.
         self.assertLess(report['01']['boxes']['identity']['top'], 25)
+
+    def test_footer_on_every_page_with_links_and_no_page_number(self):
+        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
+        footer = {'left': ['Strada Test, nr. 1', '700000 Oras'],
+                  'right': [{'text': 'contact@exemplu.ro', 'url': 'mailto:contact@exemplu.ro'},
+                            {'text': 'www.exemplu.ro', 'url': 'https://www.exemplu.ro', 'underline': True}]}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'subsol.pdf'
+            report = render(path, source, geo, ['01', '03'], settings(), ROOT, articles=big(),
+                            brand={'project': 'Proiect 7/09.12.2026', 'footer': footer})
+            reader = PdfReader(path)
+            pages = list(reader.pages)
+            links = [[a.get_object()['/A']['/URI'] for a in page.get('/Annots', [])] for page in pages]
+            texts = [page.extract_text() for page in pages]
+        self.assertGreater(len(pages), 2)
+        for page_links, text in zip(links, texts):
+            self.assertEqual(sorted(page_links), ['https://www.exemplu.ro', 'mailto:contact@exemplu.ro'])
+            for line in ('Strada Test, nr. 1', '700000 Oras', 'contact@exemplu.ro', 'www.exemplu.ro'):
+                self.assertIn(line, text)
+            # No page counter in the footer.
+            self.assertNotRegex(text.split('www.exemplu.ro')[-1], r'\d+\s*[-/]\s*\d+')
+        bottom = footer_box(settings()['pages']).top
+        for page in report.values():
+            self.assertIn('footer', page['boxes'])
+            content = [b for k, b in {**page['boxes'], **page.get('item_boxes', {})}.items()
+                       if k not in ('footer', 'brand', 'logo')]
+            self.assertLessEqual(max(b['top'] + b['height'] for b in content), bottom)
 
     def test_missing_logo_keeps_project_text(self):
         source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))

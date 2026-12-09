@@ -12,7 +12,7 @@ from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 from wf.layout import (PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot,
-                       fit_material_views, brand_box, content_top)
+                       fit_material_views, brand_box, content_top, footer_box)
 from wf.projection import views, project
 from wf import editorial
 
@@ -256,7 +256,41 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             # Text is centred vertically on the middle of the logo.
             text(fitted(label,free,size),Box(area.x,area.top,free,area.height),
                  area.height/2+cap_height(size)/2,size)
-        return {'brand':asdict(area),**({'logo':asdict(logo_box)} if logo_box else {})}
+        boxes={'brand':asdict(area),**({'logo':asdict(logo_box)} if logo_box else {})}
+        footer=draw_footer()
+        if footer:
+            boxes['footer']=asdict(footer)
+        return boxes
+    def draw_footer():
+        """Address on the left, e-mail and site on the right as links. No page numbers."""
+        data=brand.get('footer') or {}
+        left=[str(x) for x in data.get('left') or [] if str(x).strip()]
+        right=[x for x in data.get('right') or [] if isinstance(x,dict) and str(x.get('text') or '').strip()]
+        if not left and not right:
+            return None
+        area=footer_box(settings.get('pages',{}))
+        size=brand_settings.get('footer_pt',7.5)
+        lines=max(len(left),len(right))
+        step=area.height/lines
+        half=area.width/2-2
+        for i,label in enumerate(left):
+            text(fitted(label,half,size),Box(area.x,area.top,half,area.height),step*i+step*.75,size)
+        for i,item in enumerate(right):
+            label=fitted(item['text'],half,size)
+            box=Box(area.x+area.width-half,area.top,half,area.height)
+            baseline=step*i+step*.75
+            text(label,box,baseline,size,right=True)
+            width=pdfmetrics.stringWidth(label,fonts['regular'],size*text_scale)
+            x1=(area.x+area.width)*mm
+            y=py(area.top+baseline)
+            if item.get('underline'):
+                c.setStrokeColorRGB(.24,.24,.24)
+                c.setLineWidth(.15)
+                c.line(x1-width,y-1.2,x1,y-1.2)
+            url=str(item.get('url') or '')
+            if url.startswith(('https://','http://','mailto:')):
+                c.linkURL(url,(x1-width,y-2,x1,y+size*text_scale*.8),relative=0)
+        return area
     def identity_line(info,title):
         """Rule, model name (BAZIS article) on the left and sheet title on the right."""
         rule(info)
@@ -296,7 +330,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 boxes.pop(section)
         boxes.update({k:Box(**v) for k,v in draw_brand().items()})
         info=boxes['identity']
-        identity_line(info,'Ansamblu Mobilier / '+IDENTITY[sheet]+(f' — 1/{f01_pages}' if sheet=='01' and f01_pages>1 else ''))
+        identity_line(info,'Ansamblu Mobilier / '+IDENTITY[sheet])
         if sheet=='01':
             keys=('iso',)
         elif sheet=='03':
@@ -473,7 +507,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 extra=sheet_boxes('01',measure,pages)
                 brand_boxes=draw_brand()
                 info=extra['identity']
-                identity_line(info,f'Ansamblu Mobilier / {IDENTITY["01"]} — {number}/{f01_pages}')
+                identity_line(info,f'Ansamblu Mobilier / {IDENTITY["01"]}')
                 cells=editorial.draw(page,c,font,size,leading,articles,iso_top,py,rule,text,mode,full_visuals,
                                      hardware_fonts=fonts,raster_cache=raster_cache)
                 if debug:

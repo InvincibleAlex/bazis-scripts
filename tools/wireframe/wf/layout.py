@@ -90,6 +90,13 @@ def brand_box(pages=None):
     return Box(10,pages.get('brand_top_mm',8),190,pages.get('brand_height_mm',9))
 
 
+def footer_box(pages=None):
+    """Footer: address on the left, e-mail and site on the right, no page numbers."""
+    pages=pages or {}
+    height=pages.get('footer_height_mm',8)
+    return Box(10,PAGE[1]-pages.get('footer_bottom_mm',8)-height,190,height)
+
+
 def content_top(pages=None):
     brand=brand_box(pages)
     return brand.top+brand.height+(pages or {}).get('brand_gap_mm',2)

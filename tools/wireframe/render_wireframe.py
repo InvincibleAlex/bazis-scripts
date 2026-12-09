@@ -103,6 +103,7 @@ def main():
     p.add_argument('--publish-local-cache',type=Path)
     p.add_argument('--f01-editorial-register',type=Path)
     p.add_argument('--logo',type=Path,help='Logo PNG/JPG pentru antetul paginilor')
+    p.add_argument('--footer',type=Path,help='JSON cu textul subsolului (adresă, e-mail, site)')
     a=p.parse_args()
     if a.f01_editorial_register and ('01' not in a.sheets or not a.library_index):
         p.error('Registrul editorial necesită o rulare F01 cu index vizual')
@@ -146,6 +147,11 @@ def main():
     if a.logo and not logo:
         progress(f'Logo-ul nu a fost găsit ({a.logo}); antetul apare fără logo')
     brand=dict(logo=logo,project=project_header(source))
+    if a.footer:
+        try:
+            brand['footer']=json.loads(a.footer.read_text(encoding='utf-8-sig'))
+        except (OSError,ValueError) as exc:
+            progress(f'Subsolul nu a putut fi citit ({a.footer}): {type(exc).__name__}')
     progress('Antet: '+brand['project'])
     phase_start=perf_counter()
     evidence=None
