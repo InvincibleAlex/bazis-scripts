@@ -241,20 +241,47 @@ def plan(geometry,grouping,basis,view,physical_envelope=False):
                 reserve=measure_envelope(rails))
 
 
-def rail_metrics(rail,font=None,label_font=None):
+TEXT_PAD = 1.0     # mm between a dimension line and the text above/below it
+LABEL_STEP = .6    # mm between two stacked name rows (> the 1.5 pt overlap clearance)
+RAIL_GAP = 1.0     # mm between neighbouring rails
+
+
+def text_metrics(font=None,label_font=None):
+    """Ascent/descent in mm for dimension numbers and module names."""
     if font:
         a,d=getAscentDescent(font,DIM_FONT)
         la,ld=getAscentDescent(label_font or font,MODULE_FONT)
     else:
         a,d,la,ld=4.5,-1.3,4.7,-1.4
+    return a/mm,-d/mm,la/mm,-ld/mm
+
+
+def rail_metrics(rail,font=None,label_font=None):
+    a,d,la,ld=text_metrics(font,label_font)
     label_rows=2 if any(r['label'] for r in rail) else 0
-    return (a-d)/mm+2.6, (la-ld)/mm+1.35, label_rows
+    return a+d+2.6, la+ld+1.35, label_rows
+
+
+def named_rail(rail):
+    """Horizontal rail with module names: name above the line, value below it."""
+    return rail[0]['axis']==0 and any(r['label'] for r in rail)
+
+
+def named_bands(rail,rows,font=None,label_font=None):
+    """(toward drawing, away from drawing) band sizes in mm for a named rail."""
+    a,d,la,ld=text_metrics(font,label_font)
+    name=TEXT_PAD+rows*(la+ld)+(rows-1)*LABEL_STEP
+    number=TEXT_PAD+a+d
+    return (number,name) if rail[0]['side']=='above' else (name,number)
 
 
 def measure_envelope(rails,font=None,label_font=None):
     sizes={'left':4.,'right':4.,'above':4.,'below':7.}
     for axis,lanes in rails.items():
         for rail in lanes:
+            if named_rail(rail):
+                sizes[rail[0]['side']]+=sum(named_bands(rail,2,font,label_font))+RAIL_GAP
+                continue
             number,label,rows=rail_metrics(rail,font,label_font)
             sizes[rail[0]['side']]+=number+label*rows
     return tuple(sizes[k] for k in ('left','above','right','below'))
@@ -279,13 +306,33 @@ def arrange(plan,basis,place,box,font,py,label_font):
         xx,yy=x*mm,py(y)
         return (xx-a,yy-half,xx-d,yy+half) if vertical else (xx-half,yy+d,xx+half,yy+a)
 
+    asc,desc,lasc,ldesc=text_metrics(font,label_font)
+
+    def names_collide(rail):
+        # A second name row is used only when names on one rail would touch.
+        spans=[]
+        for row in rail:
+            if row['label']:
+                a,b=sorted(position(p,0) for p in row['endpoints'])
+                half=stringWidth(row['label'],label_font,MODULE_FONT)/mm/2
+                spans.append(((a+b)/2-half,(a+b)/2+half))
+        spans.sort()
+        return any(nxt[0]<prev[1]+1.5 for prev,nxt in zip(spans,spans[1:]))
+
     for axis,lanes in plan['rails'].items():
         for rail in lanes:
             number,label_gap,label_rows=rail_metrics(rail,font,label_font)
             side=rail[0]['side']
             sign=inward[side]
-            line=edges[side]+sign*offsets[side]
-            offsets[side]+=number+label_gap*label_rows
+            named=named_rail(rail)
+            if named:
+                label_rows=2 if names_collide(rail) else 1
+                toward,away=named_bands(rail,label_rows,font,label_font)
+                line=edges[side]+sign*(offsets[side]+toward)
+                offsets[side]+=toward+away+RAIL_GAP
+            else:
+                line=edges[side]+sign*offsets[side]
+                offsets[side]+=number+label_gap*label_rows
             checkpoint=None
             blocked_chain=None
             for index,row in enumerate(rail):
@@ -296,7 +343,11 @@ def arrange(plan,basis,place,box,font,py,label_font):
                     checkpoint=(index,len(ledger.boxes),len(dimensions),len(labels),len(strokes))
                 a,b=sorted(position(p,axis) for p in row['endpoints'])
                 center=(a+b)/2
-                n=(line+sign*1.55,center) if axis else (center,line+sign*1.65)
+                if named:
+                    # Value under the line: its top sits TEXT_PAD below the line.
+                    n=(center,line+TEXT_PAD+asc)
+                else:
+                    n=(line+sign*1.55,center) if axis else (center,line+sign*1.65)
                 r=box_for(row['display'],*n,font,DIM_FONT,bool(axis))
                 reason=None
                 tag=None
@@ -304,7 +355,11 @@ def arrange(plan,basis,place,box,font,py,label_font):
                     reason='numeric text overlaps another annotation or view boundary'
                 elif row['label']:
                     for lane in range(label_rows):
-                        at=(center,line+sign*(number+.2+lane*label_gap))
+                        if named:
+                            # Name over the line: its bottom sits TEXT_PAD above the line.
+                            at=(center,line-TEXT_PAD-ldesc-lane*(lasc+ldesc+LABEL_STEP))
+                        else:
+                            at=(center,line+sign*(number+.2+lane*label_gap))
                         tagbox=box_for(row['label'],*at,label_font,MODULE_FONT)
                         if ledger.fits(tagbox) and not ledger.overlaps(tagbox,r):
                             tag=(at,tagbox)
