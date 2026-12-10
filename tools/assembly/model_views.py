@@ -16,7 +16,8 @@ def view_layout(bounds, region,four=False):
     lo,hi=bounds
     width,height,depth=[hi[i]-lo[i] for i in range(3)]
     left,bottom,right,top=region
-    gap=24*mm; padding=15*mm
+    # Room between views for the chains on every side and the titles above them.
+    gap=28*mm; padding=15*mm
     scale=min((right-left-2*padding-gap*(2 if four else 1))/max(width+depth*(2 if four else 1),.001),
               (top-bottom-2*padding-gap-15)/max(height+depth,.001))
     if scale<=0: raise ValueError('Spațiu insuficient pentru proiecțiile modelului.')
@@ -83,6 +84,45 @@ def visible_dimension_chain(segments,axis,lo,hi,scale):
     return sorted(points)
 
 
+def tier_inputs(report,panels,profiles,module_name=None):
+    """Tiers and measured box for the shared dimensions; hardware is never measured.
+
+    A module page is one tier with all its boards; the model page uses the BAZIS tree
+    (top-level assemblies as tiers, their modules as bodies)."""
+    from tier_dimensions import tiers_from_tree,union
+    def box(p):
+        b=p['bounds'];return tuple(b['min']),tuple(b['max'])
+    solids=[p for p in list(panels)+list(profiles)
+            if not p.get('hidden') and p.get('bounds',{}).get('min') and p.get('bounds',{}).get('max')]
+    body=union([box(p) for p in solids])
+    tiers=[]
+    if not module_name and report.get('nodes'):
+        parents={n['id']:n.get('parent') for n in report['nodes']}
+        names={n['id']:n.get('name') for n in report['nodes']}
+        tiers=tiers_from_tree(parents,names,{p['id']:box(p) for p in solids if p.get('id') in parents})
+    if not tiers and solids:
+        tiers=[(module_name or 'Model',[(box(p),True) for p in solids])]
+    return tiers,body
+
+
+def draw_tier_dimensions(c,tiers,body,horizontal,vertical,title,lo,hi,x,y,scale):
+    """Shared tier dimensions on one view; (x, y) is the view's lower-left corner, scale pt per mm."""
+    from tier_dimensions import Plan,annotate
+    # Same orientation as point() in write_model_views: looking from +X, +Z goes left; from above, +Z goes down.
+    su=-1 if horizontal==2 and title!='Vedere din stânga' else 1
+    sv=-1 if vertical==2 else 1
+    u=tuple(su if k==horizontal else 0 for k in range(3))
+    v=tuple(sv if k==vertical else 0 for k in range(3))
+    u0,u1=sorted((su*lo[horizontal],su*hi[horizontal]))
+    v0,v1=sorted((sv*lo[vertical],sv*hi[vertical]))
+    if not tiers:
+        return {'_top_pt':0}
+    plan=Plan(tiers,(u,v),(u0,v0,u1,v1),body)
+    report=annotate(c,plan,lambda p:(x+(p[0]-u0)*scale,y+(p[1]-v0)*scale),scale)
+    report['_top_pt']=plan.extent('top')
+    return report
+
+
 @measured('vederi_ortogonale')
 def write_model_views(report, output,module_name=None,subject=None):
     register_body_font()
@@ -118,6 +158,7 @@ def write_model_views(report, output,module_name=None,subject=None):
     edges=[(id(p) in hardware_ids,False,edge) for p in items if p not in profiles for edge in p.get('edges',[])]
     if not edges and not profiles: raise ValueError('Lipsesc muchiile native ale modelului pentru proiecții.')
     from visibility import DepthMask
+    tiers,body=tier_inputs(report,panels,profiles,module_name)
     faces=[face for p in report.get('panels',[]) if not p.get('hidden') for face in opaque_faces(p)]
     for (horizontal,vertical,x,y,title),(_,_,sx,sy,_) in zip(views,sample_views):
         w=(hi[horizontal]-lo[horizontal])*scale;h=(hi[vertical]-lo[vertical])*scale
@@ -165,25 +206,13 @@ def write_model_views(report, output,module_name=None,subject=None):
                     aa=(x+(aa[0]-sx)*ratio,y+(aa[1]-sy)*ratio)
                     bb=(x+(bb[0]-sx)*ratio,y+(bb[1]-sy)*ratio)
                 c.line(*aa,*bb)
+        # Dimensions: the module shared with Export Wireframe F3 (tier_dimensions).
+        dimensions=draw_tier_dimensions(c,tiers,body,horizontal,vertical,title,lo,hi,x,y,scale)
+        top_space=dimensions.pop('_top_pt')
         c.setFillColor(black);c.setFont('Body',7)
-        c.drawCentredString(x+w/2,y+h+9,title)
-        dimensions={};tight=[]
-        for axis,is_vertical in ((horizontal,False),(vertical,True)):
-            points=visible_dimension_chain(visible_panel_edges,int(is_vertical),lo[axis],hi[axis],sample_scale)
-            chain=len(points)>2
-            values=[fmt(b-a) for a,b in zip(points,points[1:])] if chain else []
-            dimensions['vertical' if is_vertical else 'horizontal']=dict(overall=fmt(hi[axis]-lo[axis]),chain=values)
-            if rotated:
-                tight.extend(value for a,b,value in zip(points,points[1:],values)
-                             if (b-a)*scale<max(18,stringWidth(value,'Body',7)+8))
-            if is_vertical:
-                anchor=lambda v:[x,y+(v-lo[axis])*scale]
-            else:
-                anchor=lambda v:[x+(v-lo[axis])*scale,y]
-            for a,b in zip(points,points[1:]) if chain else []:
-                pa,pb=anchor(a),anchor(b)
-                dimension(c,pa,pb,x-16 if is_vertical else y-16,fmt(b-a),vertical=is_vertical,color=black)
-            dimension(c,[x,y],[x,y+h] if is_vertical else [x+w,y],x-(34 if chain else 16) if is_vertical else y-(34 if chain else 16),fmt(hi[axis]-lo[axis]),color=black,vertical=is_vertical,overall=True)
+        # The title stays above the chains drawn over the view.
+        c.drawCentredString(x+w/2,y+h+max(9,top_space+4),title)
+        tight=[]
         if trace is not None:
             normal=({0,1,2}-{horizontal,vertical}).pop()
             trace.append(dict(subject=subject,view=title,projection_from=('-' if sign<0 else '+')+'XYZ'[normal],

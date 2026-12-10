@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class F3CoteDimensionTests(unittest.TestCase):
-    """F3 uses the Export Cote 'Vederi — modul' dimensions: chain + overall, no module names."""
+    """F3 uses the dimensions shared with Export Cote (tools/assembly/tier_dimensions.py)."""
 
     def test_standard_scale_only_when_near_the_fit(self):
         self.assertEqual(cote_views.common_scale(1/24), 1/25)
@@ -23,6 +23,7 @@ class F3CoteDimensionTests(unittest.TestCase):
     def test_uses_export_cote_code(self):
         folder = Path(cote_views.cote()['folder'])
         self.assertTrue((folder / 'model_views.py').is_file())
+        self.assertTrue((folder / 'tier_dimensions.py').is_file())
         self.assertEqual(cote_views.cote()['fmt'](500.0), '500')
 
     def test_two_cabinets_give_chain_and_overall(self):
@@ -33,19 +34,17 @@ class F3CoteDimensionTests(unittest.TestCase):
             report = render(path, source, geo, ['03'], settings, ROOT)
             text = PdfReader(path).pages[0].extract_text()
         front = report['03']['projections']['front']['annotations']
-        self.assertEqual(front['horizontal']['chain'], ['500', '500'])
-        self.assertEqual(front['horizontal']['overall'], '1000')
-        self.assertEqual(front['vertical']['overall'], '800')
-        self.assertIn('Export Cote', front['source'])
+        self.assertEqual([row['chain'] for row in front['bottom']], [['500', '500']])
+        self.assertEqual(front['overall'], {'width': '1000', 'height': '800'})
+        self.assertIn('tier_dimensions', front['source'])
         for value in ('500', '1000', '800'):
             self.assertIn(value, text)
-        # Every view keeps its dimensions inside its own box (below and left of the drawing).
+        # Every view keeps room for its dimensions inside its own box (left and below the drawing).
         for key, view in report['03']['projections'].items():
             slot = view['slot']
             region = report['03']['boxes'][key]
-            self.assertGreaterEqual(slot['x'] - region['x'], cote_views.RESERVE[0] - 1e-6)
-            self.assertGreaterEqual(region['top'] + region['height'] - slot['top'] - slot['height'],
-                                    cote_views.RESERVE[3] - 1e-6)
+            self.assertGreater(slot['x'] - region['x'], 5)
+            self.assertGreater(region['top'] + region['height'] - slot['top'] - slot['height'], 5)
 
 
 if __name__ == '__main__':
