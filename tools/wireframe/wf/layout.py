@@ -1,9 +1,25 @@
 """Measure, allocate and fit A4 portrait boxes, with coordinates from top-left."""
 from dataclasses import dataclass
+import json
+from pathlib import Path
 
 PAGE = (210,297)
-# Side margin (mm); content spans the page width minus both sides. Bottom edge: 5 mm.
-LEFT = 10
+
+
+def side_margin():
+    """Left and right sheet margin (mm), from resources/typography.json pages.side_mm."""
+    try:
+        path=Path(__file__).resolve().parents[1]/'resources'/'typography.json'
+        value=json.loads(path.read_text(encoding='utf-8-sig'))['pages']['side_mm']
+    except (OSError,ValueError,KeyError,TypeError):
+        return 10
+    if not isinstance(value,(int,float)) or not 0<=value<=40:
+        raise ValueError('typography.json: pages.side_mm trebuie să fie între 0 și 40 mm')
+    return value
+
+
+# Side margin (mm); every page, header, footer and list spans the width between both sides.
+LEFT = side_margin()
 WIDTH = PAGE[0]-2*LEFT
 BOTTOM_MARGIN = 5
 

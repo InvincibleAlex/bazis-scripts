@@ -2,6 +2,7 @@
   "target": "Avenir Next",
   "size_scale": 1.0,
   "pages": {
+    "side_mm": 5,
     "brand_top_mm": 8,
     "brand_height_mm": 9,
     "brand_gap_mm": 2,
