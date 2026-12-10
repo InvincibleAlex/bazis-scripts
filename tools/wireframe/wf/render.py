@@ -414,8 +414,9 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 draw[key]['framing_reference']='common F02 scale for both views'
                 draw[key]['camera_basis']=sheet_cameras[key]
                 label='Vedere izometrică / Materialitate' if key=='iso' else 'Vedere din față / Materialitate'
-                right,bottom=draw[key]['paper_corners_mm'][1]
-                caption=Box(boxes['fill'].x,bottom+1,right-boxes['fill'].x,caption_leading)
+                _,bottom=draw[key]['paper_corners_mm'][1]
+                # Captions sit flush with the right edge of the sheet's drawing area, as on F1 and F3.
+                caption=Box(boxes['fill'].x,bottom+1,boxes['fill'].width,caption_leading)
                 text(label,caption,caption_leading*.75,caption_pt,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
@@ -460,7 +461,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 left=max(slot.x,min(slot.x+slot.width-w,slot.x+slot.width/2-(px+px1)*w/(2*rw)))
                 top=max(slot.top,min(slot.top+slot.height-h,slot.top+slot.height/2-(py0+py1)*h/(2*rh)))
                 c.drawImage(image,left*mm,py(top+h),width=w*mm,height=h*mm)
-                caption=Box(slot.x,top+h+1,left+w-slot.x,leading)
+                caption=Box(boxes['fill'].x,top+h+1,boxes['fill'].width,leading)
                 text('Vedere izometrică / Materialitate',caption,leading*.75,caption_pt,right=True,role='medium')
                 pixels=image.getSize()
                 effective=[pixels[0]*25.4/w,pixels[1]*25.4/h]
