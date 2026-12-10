@@ -249,7 +249,7 @@ def section_height(page,mode='editorial'):
 
 
 def draw(page,c,font,size,leading,catalog,top,py,rule,text,mode='editorial',full_visuals=False,
-         hardware_fonts=None,raster_cache=None):
+         hardware_fonts=None,raster_cache=None,section_pt=9):
     sizes=size if isinstance(size,dict) else dict.fromkeys(('name','code','attr','missing','native'),size)
     heading=LAYOUTS[mode]['head']
     cells={}
@@ -266,12 +266,12 @@ def draw(page,c,font,size,leading,catalog,top,py,rule,text,mode='editorial',full
         elif catalog['states'][section]=='incomplete':
             status='Inventar incomplet'
         header_font=(hardware_fonts or {}).get('medium',font)
-        separate=(pdfmetrics.stringWidth(title,header_font,9)+
+        separate=(pdfmetrics.stringWidth(title,header_font,section_pt)+
                   pdfmetrics.stringWidth(status,font,7.8)+2*mm>area.width*mm)
         if hardware_fonts:
-            text(title,area,3.5 if separate else 5,9,role='medium')
+            text(title,area,3.5 if separate else 5,section_pt,role='medium')
         else:
-            text(title,area,3.5 if separate else 5,9)
+            text(title,area,3.5 if separate else 5,section_pt)
         text(status,area,6.5 if separate else 5,7.8,right=True)
         top+=heading
         for height,row in rows:

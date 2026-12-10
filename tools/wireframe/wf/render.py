@@ -300,6 +300,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     model_pt=titles.get('model_pt',10)
     sheet_pt=titles.get('sheet_pt',9)
     caption_pt=titles.get('caption_pt',8.5)
+    section_pt=titles.get('section_pt',9)
     def identity_line(info,title):
         """Rule, model name (BAZIS article) on the left and sheet title on the right."""
         rule(info)
@@ -430,7 +431,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             top=boxes['caption'].top+7
             text('Vedere izometrică / Wireframe',boxes['caption'],4,caption_pt,right=True,role='medium')
             cells=editorial.draw(batch[0],c,font,size,leading,articles,top,py,rule,text,mode,full_visuals,
-                                 hardware_fonts=fonts,raster_cache=raster_cache)
+                                 hardware_fonts=fonts,raster_cache=raster_cache,section_pt=section_pt)
         elif sheet=='01':
             text('Vedere izometrică / Wireframe',boxes['caption'],4,caption_pt,right=True,role='medium')
             for name,label,count in (('materials','MATERIALE',4),('edges','CANTURI',3),('hardware','FERONERIE',6)):
@@ -504,7 +505,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 info=extra['identity']
                 identity_line(info,f'Ansamblu Mobilier / {IDENTITY["01"]}')
                 cells=editorial.draw(page,c,font,size,leading,articles,iso_top,py,rule,text,mode,full_visuals,
-                                     hardware_fonts=fonts,raster_cache=raster_cache)
+                                     hardware_fonts=fonts,raster_cache=raster_cache,section_pt=section_pt)
                 if debug:
                     c.setStrokeColorRGB(.08,.48,.71)
                     c.setLineWidth(.15*mm)

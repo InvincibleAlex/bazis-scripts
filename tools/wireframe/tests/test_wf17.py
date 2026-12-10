@@ -39,7 +39,8 @@ class SideMarginTests(unittest.TestCase):
     def test_titles_and_captions_share_one_size_on_every_page(self):
         config = settings()
         size = config['titles']['caption_pt']
-        self.assertEqual({config['brand']['header_pt'], config['titles']['model_pt'], config['titles']['sheet_pt']}, {size})
+        self.assertEqual({config['brand']['header_pt'], config['titles']['model_pt'], config['titles']['sheet_pt'],
+                          config['titles']['section_pt']}, {size})
         source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'titluri.pdf'
@@ -49,11 +50,13 @@ class SideMarginTests(unittest.TestCase):
             for number, page in enumerate(PdfReader(path).pages):
                 def visit(text, cm, tm, font, font_size, number=number):
                     text = text.strip()
-                    if text.startswith(('Proiect', 'Ansamblu Mobilier', 'Vedere', source['label'])):
+                    if text.startswith(('Proiect', 'Ansamblu Mobilier', 'Vedere', 'MATERIALE', 'CANTURI', 'FERONERIE',
+                                        source['label'])):
                         found.setdefault(text, set()).add(round(font_size * tm[0], 2))
                 page.extract_text(visitor_text=visit)
         self.assertTrue(any(k.startswith('Vedere din') for k in found))
         self.assertTrue(any(k.startswith('Ansamblu Mobilier') for k in found))
+        self.assertTrue(any(k.startswith('MATERIALE') for k in found))
         for text, sizes in found.items():
             self.assertEqual(sizes, {size}, text)
 

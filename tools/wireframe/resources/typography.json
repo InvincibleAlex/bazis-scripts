@@ -18,7 +18,8 @@
   "titles": {
     "model_pt": 8.5,
     "sheet_pt": 8.5,
-    "caption_pt": 8.5
+    "caption_pt": 8.5,
+    "section_pt": 8.5
   },
   "prototype": {
     "file": null
