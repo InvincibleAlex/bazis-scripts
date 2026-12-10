@@ -81,7 +81,7 @@ text.t{white-space:pre}
     <div class="sidetabs"><button id="tabTree" class="on">Elemente</button><button id="tabSettings">Setări script</button></div>
     <div id="tree"></div>
     <div id="settings" hidden>
-      <p class="hint">Valorile din configurația exportului. Le modifici aici, iar ele intră în fișierul salvat; în PDF se văd după ce le integrez în script.</p>
+      <p class="hint">Valorile din configurația exportului. Le modifici aici și se văd imediat pe pagină: antetul, subsolul și marginile exact, conținutul dintre ele întins aproximativ (rândurile de carduri și scara vederilor F3 le recalculează scriptul). Intră în fișierul salvat.</p>
       <div id="settingsList"></div>
     </div>
   </aside>
@@ -223,23 +223,88 @@ function draw(){
 }
 function apply(){
   const page=pages[current];
+  const base=pageLayout(page);
   for(const node of page.list){
     if(!node.g)continue;
-    const s=st(node),b=node.box;
-    const dx=s.dx||0,dy=s.dy||0;
-    let scale=s.s||1;
+    const s=st(node),b=node.box,L=base[node.id];
+    const P=node.parent?base[node.parent]:{dx:0,dy:0};
+    // Settings move a node by L.dx/L.dy on the sheet; nested groups already carry the parent's move.
+    const tx=L.dx-P.dx+(s.dx||0),ty=L.dy-P.dy+(s.dy||0);
+    let sx=L.sx*(s.s||1),sy=L.sy*(s.s||1);
     if(!node.el){
-      const w=s.w??b.w,h=s.h??b.h;
-      scale=s.scaleContent?Math.min(w/b.w,h/b.h):1;
-      node.rect.setAttribute('width',w/scale);node.rect.setAttribute('height',h/scale);
+      const w=s.w??L.w,h=s.h??L.h;
+      const k=s.scaleContent?Math.min(w/b.w,h/b.h):1;
+      sx=sy=k;
+      node.rect.setAttribute('width',w/k);node.rect.setAttribute('height',h/k);
     }
-    node.g.setAttribute('transform',`translate(${b.x+dx} ${b.y+dy}) scale(${scale}) translate(${-b.x} ${-b.y})`);
+    const o=L.origin;
+    node.g.setAttribute('transform',`translate(${o.x+tx} ${o.y+ty}) scale(${sx} ${sy}) translate(${-o.x} ${-o.y})`);
     if(node.text){
       node.text.textContent=s.txt??node.el.txt;
-      node.text.setAttribute('font-size',(s.pt??node.el.pt)*PT);
+      node.text.setAttribute('font-size',(s.pt??L.pt)*PT);
     }
   }
   measure();
+}
+
+// ---- page settings preview --------------------------------------------------------------------
+// Settings from the 'Setări script' tab, approximated here as the script would place the page:
+// header and footer follow their settings; the content between them is stretched to the new
+// margins (texts keep their size, drawings scale evenly). Rows of cards and F3 view scales are
+// recomputed exactly only by the script.
+function setting(path){
+  if(settingsChanges[path])return settingsChanges[path].to;
+  return path.split('.').reduce((o,k)=>o==null?undefined:o[k],DATA.settings);
+}
+function original(path){return path.split('.').reduce((o,k)=>o==null?undefined:o[k],DATA.settings);}
+function geometry(get){
+  const p=k=>get('pages.'+k);
+  const side=p('side_mm')??DATA.margins.left,W=DATA.size[0],H=DATA.size[1];
+  const bt=p('brand_top_mm')??8,bh=p('brand_height_mm')??9,gap=p('brand_gap_mm')??2;
+  const fb=p('footer_bottom_mm')??5,fh=p('footer_height_mm')??5;
+  return {L:side,R:W-side,bt,bh,ct:bt+bh+gap,cb:H-(p('bottom_mm')??15),ft:H-fb-fh,fbot:H-fb,
+    header:get('brand.header_pt')??9,footer:get('brand.footer_pt')??7.5,scale:get('size_scale')??1};
+}
+function pageLayout(page){
+  const o=geometry(original),n=geometry(setting);
+  const same=JSON.stringify(o)===JSON.stringify(n);
+  const fx=x=>n.L+(x-o.L)*(n.R-n.L)/(o.R-o.L);
+  const kx=(n.R-n.L)/(o.R-o.L),kc=(n.cb-n.ct)/(o.cb-o.ct),kh=n.bh/o.bh;
+  const region=y=>y<o.ct-.5?'header':y>o.ft-.5?'footer':'content';
+  const fy=(y,r)=>r==='header'?n.bt+(y-o.bt)*kh:r==='footer'?y+(n.fbot-o.fbot):n.ct+(y-o.ct)*kc;
+  const out={};
+  for(const node of page.list){
+    const b=node.box,e=node.el;
+    const L={dx:0,dy:0,sx:1,sy:1,w:b.w,h:b.h,origin:{x:b.x,y:b.y},pt:e&&e.t==='text'?e.pt:undefined};
+    out[node.id]=L;
+    if(same)continue;
+    const r=region(b.y+b.h/2);
+    if(!e){
+      const x0=fx(b.x),x1=fx(b.x+b.w),y0=fy(b.y,r),y1=r==='content'?fy(b.y+b.h,r):y0+b.h*(r==='header'?kh:1);
+      Object.assign(L,{dx:x0-b.x,dy:y0-b.y,w:x1-x0,h:y1-y0});
+    }else if(e.t==='text'){
+      const ax=e.align==='right'?b.x+b.w:e.align==='center'?b.x+b.w/2:b.x;
+      L.origin={x:ax,y:e.y};
+      Object.assign(L,{dx:fx(ax)-ax,dy:fy(e.y,r)-e.y});
+      L.pt=r==='header'&&Math.abs(e.pt-o.header*o.scale)<.05?n.header*n.scale:
+           r==='footer'&&Math.abs(e.pt-o.footer*o.scale)<.05?n.footer*n.scale:e.pt*n.scale/o.scale;
+    }else{
+      const cx=b.x+b.w/2,cy=b.y+b.h/2;
+      const drawing=r==='content'&&b.w>20&&b.h>20;
+      const rule=b.h<.6&&b.w>(o.R-o.L)*.4;
+      if(r==='header'&&e.t==='image'){
+        L.origin={x:cx,y:cy};Object.assign(L,{dx:fx(cx)-cx,dy:fy(cy,r)-cy,sx:kh,sy:kh});
+      }else if(drawing){
+        const k=Math.min(kx,kc);
+        L.origin={x:cx,y:cy};Object.assign(L,{dx:fx(cx)-cx,dy:fy(cy,r)-cy,sx:k,sy:k});
+      }else if(rule){
+        Object.assign(L,{dx:fx(b.x)-b.x,dy:fy(b.y,r)-b.y,sx:kx});
+      }else{
+        Object.assign(L,{dx:fx(b.x)-b.x,dy:fy(b.y,r)-b.y});
+      }
+    }
+  }
+  return out;
 }
 function measure(){
   const page=pages[current];
@@ -284,8 +349,8 @@ function drawOverlay(){
     overlay.insertBefore(r,t);
   };
   if($('showMargins').checked){
-    const m=DATA.margins;
-    el('rect',{x:m.left,y:m.top,width:DATA.size[0]-m.left-m.right,height:DATA.size[1]-m.top-m.bottom,fill:'none',
+    const g=geometry(setting);
+    el('rect',{x:g.L,y:g.bt,width:g.R-g.L,height:g.fbot-g.bt,fill:'none',
       stroke:'#e0457b','stroke-width':sw,'stroke-dasharray':'4 3','vector-effect':'non-scaling-stroke',opacity:.6},overlay);
   }
   const outline=(b,color,width,dash,fill)=>el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,fill:fill||'none',stroke:color,
@@ -412,22 +477,18 @@ function renderProps(){
 
 // ---- changes -----------------------------------------------------------------------------------
 function describe(node){
+  // Only what was changed by hand; settings changes are listed apart.
   const s=state[node.id],out=[];
-  if(node.abs0&&node.abs){
-    // A bigger text grows around its baseline: only an explicit move counts as moved.
-    const k=node.kind==='text'?parentScale(node):1;
-    const dx=node.kind==='text'?(s.dx||0)*k:node.abs.x-node.abs0.x,dy=node.kind==='text'?(s.dy||0)*k:node.abs.y-node.abs0.y;
-    if(Math.abs(dx)>.005||Math.abs(dy)>.005)out.push(`mutat ${fmt(dx)} / ${fmt(dy)} mm`);
-    if(Math.abs(node.abs.w-node.abs0.w)>.005||Math.abs(node.abs.h-node.abs0.h)>.005)
-      out.push(`${fmt(node.abs0.w)}×${fmt(node.abs0.h)} → ${fmt(node.abs.w)}×${fmt(node.abs.h)} mm`);
-  }
+  const k=node.parent?parentScale(node):1;
+  if(s.dx||s.dy)out.push(`mutat ${fmt((s.dx||0)*k)} / ${fmt((s.dy||0)*k)} mm`);
+  if(!node.el&&(s.w!==undefined||s.h!==undefined)&&node.abs)out.push(`dimensiune ${fmt(node.abs.w)}×${fmt(node.abs.h)} mm`);
+  if(node.el&&s.s&&Math.abs(s.s-1)>.001)out.push(`scalat ${fmt(s.s*100)}%`);
   if(s.pt!==undefined)out.push(`text ${fmt(node.el.pt)} → ${fmt(s.pt)} pt`);
   if(s.txt!==undefined)out.push(`text nou: „${s.txt}”`);
   if(s.scaleContent)out.push('conținut scalat');
   if(s.note)out.push(`notă: ${s.note}`);
   return out;
-}
-function allChanged(){
+}function allChanged(){
   const result=[];
   pages.forEach((page,pi)=>{for(const node of page.list)if(state[node.id])result.push({page:pi,node});});
   return result;
@@ -467,9 +528,11 @@ function renderSettings(){
         row.innerHTML='<span class="path"></span><input type="number" step="0.1">';
         row.querySelector('.path').textContent=k;row.querySelector('.path').title=path;
         const input=row.querySelector('input');input.value=settingsChanges[path]?settingsChanges[path].to:v;
-        input.onchange=()=>{const n=parseFloat(input.value.replace(',','.'));
+        const update=()=>{const n=parseFloat(input.value.replace(',','.'));
           if(isNaN(n)||n===v)delete settingsChanges[path];else settingsChanges[path]={from:v,to:n};
-          saveDraft();renderSettings();renderChanges();};
+          row.classList.toggle('changed',!!settingsChanges[path]);saveDraft();refresh();};
+        // Live while typing or using the arrows; the list keeps its focus.
+        input.oninput=update;input.onchange=update;
         box.appendChild(row);
       }
     }
