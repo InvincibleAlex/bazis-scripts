@@ -104,6 +104,7 @@ def main():
     p.add_argument('--f01-editorial-register',type=Path)
     p.add_argument('--logo',type=Path,help='Logo PNG/JPG pentru antetul paginilor')
     p.add_argument('--footer',type=Path,help='JSON cu textul subsolului (adresă, e-mail, site)')
+    p.add_argument('--layout-editor',type=Path,help='Pagină HTML pentru inspectarea și ajustarea așezării')
     a=p.parse_args()
     if a.f01_editorial_register and ('01' not in a.sheets or not a.library_index):
         p.error('Registrul editorial necesită o rulare F01 cu index vizual')
@@ -121,11 +122,11 @@ def main():
         destinations.append(a.native_picture.resolve())
     if a.f01_editorial_register:
         destinations.append(a.f01_editorial_register.resolve())
-    for extra in (a.diagnostic,a.trace,a.library_index,a.publish_local_cache):
+    for extra in (a.diagnostic,a.trace,a.library_index,a.publish_local_cache,a.layout_editor):
         if extra:destinations.append(extra.resolve())
     if len(set(destinations))!=len(destinations):
         p.error('Intrarea, PDF-ul și diagnosticul au căi distincte')
-    if a.output.exists() or any(x and x.exists() for x in (a.diagnostic,a.trace)):
+    if a.output.exists() or any(x and x.exists() for x in (a.diagnostic,a.trace,a.layout_editor)):
         raise FileExistsError('Destinația există deja')
     config=json.loads((ROOT/'resources/typography.json').read_text(encoding='utf-8-sig'))
     config['native_fonts']=a.native_fonts
@@ -247,6 +248,7 @@ def main():
     with TemporaryDirectory(dir=a.output.parent,prefix='.wf02-',ignore_cleanup_errors=True) as folder:
         candidate=Path(folder)/'staged.pdf'
         phase_start=perf_counter()
+        layout={} if a.layout_editor else None
         with (gzip.open(a.trace,'xt',encoding='utf8',compresslevel=3) if a.trace else nullcontext()) as sink:
             if sink:
                 sink.write(json.dumps(dict(schema='paic.wireframe.trace/1',source=source,
@@ -256,7 +258,7 @@ def main():
                 sink.write(json.dumps([sheet,view,segment,category,refs],separators=(',',':'))+'\n')
             try:
                 box_report=render(candidate,source,objects,a.sheets,config,ROOT,a.debug_boxes,trace if sink else None,articles,f02,
-                                  progress=progress,native_picture=picture,brand=brand)
+                                  progress=progress,native_picture=picture,brand=brand,layout=layout)
             except CapacityError:
                 if a.diagnostic and articles is not None:
                     run=payload.get('run_id')
@@ -341,6 +343,8 @@ def main():
             if diagnostic_created:
                 a.diagnostic.unlink()
             raise RuntimeError(f'{stage}: {error}') from error
+    if layout is not None:
+        write_layout_editor(a.layout_editor,layout,config,source,a.output.name)
     print(json.dumps(dict(output=str(a.output),sheets=a.sheets,drawable=len(objects)),ensure_ascii=True))
     progress(f'Export finalizat: {a.output}')
     progress(f'Timp renderer, inclusiv publicarea: {perf_counter()-job_start:.2f} s')
@@ -348,6 +352,18 @@ def main():
     if started.isdecimal():
         progress(f'Timp total până la publicare: {max(0,time()-int(started)/1000):.2f} s')
     console_event('PUBLICARE_CONFIRMATA')
+
+
+def write_layout_editor(path,layout,config,source,pdf_name):
+    """The PDF is already published: an editor that cannot be written only gets a console note."""
+    try:
+        from wf.layout_editor import build
+        start=perf_counter()
+        with path.open('x',encoding='utf-8') as stream:
+            stream.write(build(layout,config,source,pdf_name))
+        progress(f'Editor de așezare: {path} ({perf_counter()-start:.2f} s)')
+    except Exception as error:
+        progress(f'Editorul de așezare nu a putut fi scris ({type(error).__name__}: {error})')
 
 
 if __name__=='__main__':
