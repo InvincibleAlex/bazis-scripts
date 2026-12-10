@@ -20,7 +20,7 @@ from wf import cote_views
 
 FONT = 6          # pt, every dimension number
 FIRST_RAIL = 13   # pt from the drawing to the first chain
-RAIL_STEP = 14    # pt between stacked chains (text 6 pt + air)
+RAIL_STEP = 9.9   # pt between stacked chains: number (1.5 + 4.3 pt) and 4.1 pt of air to the next line
 PT_MM = 25.4 / 72
 # A stretch with no body is dimensioned as one total, with no extra text.
 GAP = '{}'
