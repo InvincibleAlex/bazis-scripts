@@ -104,6 +104,7 @@ def main():
     p.add_argument('--f01-editorial-register',type=Path)
     p.add_argument('--logo',type=Path,help='Logo PNG/JPG pentru antetul paginilor')
     p.add_argument('--footer',type=Path,help='JSON cu textul subsolului (adresă, e-mail, site)')
+    p.add_argument('--f03-dimensions',choices=('niveluri',),help='Test: cote F3 pe niveluri, pe toate laturile')
     a=p.parse_args()
     if a.f01_editorial_register and ('01' not in a.sheets or not a.library_index):
         p.error('Registrul editorial necesită o rulare F01 cu index vizual')
@@ -129,6 +130,8 @@ def main():
         raise FileExistsError('Destinația există deja')
     config=json.loads((ROOT/'resources/typography.json').read_text(encoding='utf-8-sig'))
     config['native_fonts']=a.native_fonts
+    if a.f03_dimensions:
+        config['f03_dimensions']=a.f03_dimensions
     if a.f01_type:
         config['f01']['type_profile']=config['f01']['type_profiles'][a.f01_type]
     if a.full_visual_diagnostic:

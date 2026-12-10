@@ -1,0 +1,59 @@
+import unittest
+
+from reportlab.lib.units import mm
+
+from wf import cote_views
+from wf.cote_tiers import GAP, Line, Plan
+
+FRONT = ((1, 0, 0), (0, 1, 0))
+
+
+def box(x0, y0, x1, y1, z0=0, z1=600):
+    return (x0, y0, z0), (x1, y1, z1)
+
+
+class TierChainTests(unittest.TestCase):
+    """F3 test mode: one chain per tier, gaps merged, chains placed on the side they belong to."""
+
+    def setUp(self):
+        self.fmt = cote_views.cote()['fmt']
+        # A kitchen like the sample: base 0..2900 (h 0..900), shelves on it, wall units across 0..4300.
+        self.tiers = [
+            ('Baza', [box(0, 0, 600, 900), box(600, 0, 1800, 900), box(1800, 0, 2900, 900)]),
+            ('Intermediar', [box(0, 900, 18, 1600), box(885, 900, 903, 1600), box(2882, 900, 2900, 1600),
+                             box(18, 1250, 885, 1268)]),
+            ('Suspendate', [box(0, 1600, 1200, 2200, 0, 320), box(1200, 1600, 3100, 2200, 0, 320),
+                            box(3100, 1600, 4300, 2200, 0, 320)]),
+        ]
+
+    def test_gap_is_one_dimension_with_its_total(self):
+        line = Line('Baza', [(0, 600, 900), (600, 1800, 900), (1800, 2900, 900)])
+        pieces = line.chain(0, 4300, .05 * mm, self.fmt)
+        self.assertEqual([text for *_, text in pieces], ['600', '1200', '1100', GAP.format('1400')])
+
+    def test_tiers_go_to_their_side_middle_first_below(self):
+        plan = Plan(self.tiers, FRONT, (0, 0, 4300, 2200))
+        self.assertEqual([line.label for line in plan.sides['bottom']], ['Intermediar', 'Baza'])
+        self.assertEqual([line.label for line in plan.sides['top']], ['Suspendate'])
+        right = plan.sides['right'][0].chain(0, 2200, .05 * mm, self.fmt)
+        self.assertEqual([text for *_, text in right], [GAP.format('1600'), '600'])
+
+    def test_chain_equal_to_overall_or_to_another_is_drawn_once(self):
+        tiers = [('Baza', [box(0, 0, 600, 900)]), ('Intermediar', [box(0, 900, 600, 1600)]),
+                 ('Suspendate', [box(0, 1600, 600, 2200)])]
+        plan = Plan(tiers, FRONT, (0, 0, 600, 2200))
+        plan.settle(.05 * mm, self.fmt)
+        self.assertEqual(plan.sides['bottom'], [])
+        self.assertEqual(plan.sides['top'], [])
+        self.assertEqual(len(plan.sides['left']), 1)
+        self.assertEqual(plan.sides['right'], [])
+
+    def test_reserve_grows_with_the_rails(self):
+        plan = Plan(self.tiers, FRONT, (0, 0, 4300, 2200))
+        left, top, right, bottom = plan.reserve()
+        self.assertGreater(bottom, top)
+        self.assertGreater(top, 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

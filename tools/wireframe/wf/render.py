@@ -361,7 +361,15 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             # Dimensions as on the Export Cote 'Vederi — modul' page: chain + overall, below and left.
             from wf import cote_views
             cote_views.cote()
-            reservations={key:cote_views.RESERVE for key in keys}
+            tiered=settings.get('f03_dimensions')=='niveluri'
+            if tiered:
+                # Test mode: one chain per tier, on every side (wf.cote_tiers).
+                from wf import cote_tiers
+                levels=cote_tiers.bodies_by_tier(objects)
+                plans={key:cote_tiers.Plan(levels,sheet_cameras[key],projected[key][0]) for key in keys}
+                reservations={key:plans[key].reserve() for key in keys}
+            else:
+                reservations={key:cote_views.RESERVE for key in keys}
             boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
         bounds_by_view={key:value[0] for key,value in projected.items()}
         if sheet=='02' and f02:
@@ -421,7 +429,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 text(label,caption,caption_leading*.75,caption_pt,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
-                draw[key]['annotations']=cote_views.annotate(c,segments,bounds,to_page,scale,py)
+                draw[key]['annotations']=(cote_tiers.annotate(c,plans[key],to_page,scale,py) if tiered else
+                                          cote_views.annotate(c,segments,bounds,to_page,scale,py))
                 label=Box(region.x,region.top+region.height-2,region.width,2)
                 text(CAPTIONS[key],label,0,caption_pt,right=True,role='medium')
                 rule(region)
