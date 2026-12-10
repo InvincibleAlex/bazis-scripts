@@ -23,7 +23,7 @@ if ($env:PAIC_WF_PICTURE_ONLY -eq '1') {
 }
 $form = New-Object Windows.Forms.Form
 $form.Text = 'Export Wireframe / Cadru'
-$form.ClientSize = New-Object Drawing.Size(465, 210)
+$form.ClientSize = New-Object Drawing.Size(465, 175)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -55,13 +55,9 @@ foreach ($key in $choices.Keys) {
     $buttons[$key] = $choice
     $top += 31
 }
-$editor = New-Object Windows.Forms.CheckBox
-$editor.SetBounds(14, $top + 4, 430, 26)
-$editor.Text = 'Și editorul de așezare (pagină HTML lângă PDF)'
-$form.Controls.Add($editor)
 $continue = New-Object Windows.Forms.Button
 $continue.Text = 'Continuă'
-$continue.SetBounds(253, 165, 94, 29)
+$continue.SetBounds(253, 125, 94, 29)
 $continue.DialogResult = 'OK'
 $form.Controls.Add($continue)
 $form.AcceptButton = $continue
@@ -72,7 +68,7 @@ $buttons['F03'].Add_CheckedChanged($refresh)
 & $refresh
 $cancel = New-Object Windows.Forms.Button
 $cancel.Text = 'Anulează'
-$cancel.SetBounds(354, 165, 94, 29)
+$cancel.SetBounds(354, 125, 94, 29)
 $cancel.DialogResult = 'Cancel'
 $form.Controls.Add($cancel)
 $form.CancelButton = $cancel
@@ -116,7 +112,7 @@ try {
             finally {
                 if ($temporary) { try { [IO.File]::Delete($temporary) } catch {} }
             }
-            $json = @{ sheets = $sheets; output = $save.FileName; editor = $editor.Checked } | ConvertTo-Json -Compress
+            $json = @{ sheets = $sheets; output = $save.FileName } | ConvertTo-Json -Compress
             [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
             break
         }

@@ -1,16 +1,22 @@
 import json
 import re
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1]), str(HERE.parents[1] / 'tests')]
+
 from test_wf02 import box, capture
 from test_wf08 import big
 from test_wf13 import ROOT, settings
 from wf.capture import normalize
 from wf.layout import brand_box
-from wf.layout_editor import build, page_label
+from layout_editor import build, page_label
+from make_layout_editor import layout_of, recording
 from wf.render import render
 
 
@@ -26,11 +32,11 @@ class LayoutEditorTests(unittest.TestCase):
         logo = folder / 'logo.png'
         Image.new('RGBA', (400, 200), (0, 0, 0, 255)).save(logo)
         source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400), box(500, 0, 0, 500, 800, 400)]))
-        self.layout = {}
-        self.report = render(folder / 'editor.pdf', source, geo, ['01', '03'], settings(), ROOT, articles=big(),
-                             brand={'logo': logo, 'project': 'Proiect 7/10.12.2026',
-                                    'footer': {'left': ['Strada Test'], 'right': [{'text': 'www.exemplu.ro'}]}},
-                             layout=self.layout)
+        with recording() as canvases:
+            self.report = render(folder / 'editor.pdf', source, geo, ['01', '03'], settings(), ROOT, articles=big(),
+                                 brand={'logo': logo, 'project': 'Proiect 7/10.12.2026',
+                                        'footer': {'left': ['Strada Test'], 'right': [{'text': 'www.exemplu.ro'}]}})
+        self.layout = layout_of(canvases[-1], self.report)
         self.source = source
 
     def test_records_one_page_per_pdf_page_in_sheet_mm(self):
@@ -72,10 +78,11 @@ class LayoutEditorTests(unittest.TestCase):
         self.assertNotIn('</script', html.split('const DATA=')[1].split('\n(function')[0])
         self.assertNotIn('/*__DATA__*/', html)
 
-    def test_plain_export_keeps_the_normal_canvas(self):
-        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
-        report = render(Path(self.tmp.name) / 'plain.pdf', source, geo, ['03'], settings(), ROOT)
-        self.assertIn('03', report)
+    def test_renderer_is_restored_after_recording(self):
+        import wf.render
+        from reportlab.pdfgen.canvas import Canvas
+        self.assertIs(wf.render.Canvas, Canvas)
+
 
 
 if __name__ == '__main__':

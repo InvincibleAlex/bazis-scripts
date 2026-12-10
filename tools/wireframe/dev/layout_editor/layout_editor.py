@@ -6,7 +6,7 @@ from pathlib import Path
 
 from wf.layout import LEFT, PAGE, WIDTH
 
-TEMPLATE=Path(__file__).resolve().parents[1]/'resources'/'layout_editor.html'
+TEMPLATE=Path(__file__).resolve().with_name('layout_editor.html')
 SECTION_LABELS={'materials':'Materiale','edges':'Canturi','hardware':'Feronerie'}
 
 
