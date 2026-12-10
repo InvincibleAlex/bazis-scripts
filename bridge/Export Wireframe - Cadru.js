@@ -462,13 +462,6 @@
                 args=args.concat([pair[1],path.join(commonRoot,value)]);
         });
     } catch(error) { progress('Logo-ul din native_config.json nu a putut fi citit: '+error.message); }
-    if(selection && selection.editor===true) {
-        // Inspection page next to the PDF; a free name so an existing editor is never replaced.
-        var editorBase=output.replace(/\.pdf$/i,'')+' - editor';
-        var editorPath=editorBase+'.html';
-        for(var copy=2; fs.existsSync(editorPath); copy++) editorPath=editorBase+' ('+copy+').html';
-        args=args.concat(['--layout-editor',editorPath]);
-    }
 
     var visualArgs=[];
     if(sheets.indexOf('01')!==-1){
