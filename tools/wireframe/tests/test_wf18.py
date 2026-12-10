@@ -65,6 +65,14 @@ class TierChainTests(unittest.TestCase):
         pieces = plan.sides['top'][0].chain(0, 2400, .05 * mm, self.fmt)
         self.assertEqual([text for *_, text in pieces], ['1200', '1200'])
 
+    def test_same_gap_on_stacked_chains_stays_only_outermost(self):
+        from wf.cote_tiers import shared_gaps_outermost
+        inner = [(0, 2900, False, '2900'), (2900, 4300, True, '1400')]
+        outer = [(0, 1000, False, '1000'), (1000, 2900, False, '1900'), (2900, 4300, True, '1400')]
+        kept = shared_gaps_outermost([inner, outer])
+        self.assertEqual([p[3] for p in kept[0]], ['2900'])
+        self.assertEqual([p[3] for p in kept[1]], ['1000', '1900', '1400'])
+
 
 if __name__ == '__main__':
     unittest.main()

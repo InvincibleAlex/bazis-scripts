@@ -272,6 +272,17 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift
     c.restoreState()
 
 
+def shared_gaps_outermost(chains):
+    """A gap repeated on several stacked chains of one side stays only on the outermost one."""
+    def span(piece):
+        return round(piece[0], 1), round(piece[1], 1)
+    result = []
+    for index, pieces in enumerate(chains):
+        outer = {span(p) for later in chains[index + 1:] for p in later if p[2]}
+        result.append([p for p in pieces if not (p[2] and span(p) in outer)])
+    return result
+
+
 def annotate(canvas, plan, to_page, scale, py):
     tools = cote_views.cote()
     fmt = tools['fmt']
@@ -291,9 +302,9 @@ def annotate(canvas, plan, to_page, scale, py):
         lo, hi = (y0, y1) if vertical else (x0, x1)
         edge, outward = {'bottom': (bottom, -1), 'top': (top, 1), 'left': (left, -1), 'right': (right, 1)}[side]
         report[side] = []
-        for index, line in enumerate(lines):
+        chains = shared_gaps_outermost([line.chain(lo, hi, pt_scale, fmt) for line in lines])
+        for index, (line, pieces) in enumerate(zip(lines, chains)):
             rail = edge + outward * (FIRST_RAIL + index * RAIL_STEP)
-            pieces = line.chain(lo, hi, pt_scale, fmt)
             report[side].append(dict(tier=line.label, chain=[text for *_, text in pieces]))
             for index_piece, (a, b, gap, label) in enumerate(pieces):
                 # A piece too short for its number gets the number just outside, at the end of the chain.
