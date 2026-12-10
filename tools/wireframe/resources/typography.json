@@ -3,7 +3,7 @@
   "size_scale": 1.0,
   "pages": {
     "side_mm": 5,
-    "brand_top_mm": 8,
+    "brand_top_mm": 5,
     "brand_height_mm": 9,
     "brand_gap_mm": 2,
     "footer_bottom_mm": 5,
@@ -12,8 +12,13 @@
   },
   "brand": {
     "logo_crop_bottom": 1,
-    "header_pt": 9,
+    "header_pt": 8.5,
     "footer_pt": 6
+  },
+  "titles": {
+    "model_pt": 8.5,
+    "sheet_pt": 8.5,
+    "caption_pt": 8.5
   },
   "prototype": {
     "file": null
