@@ -445,11 +445,34 @@ function renderProps(){
     g.appendChild(field('Înălțime',b.h,{change:v=>{setState(node,{s:(s.s||1)*v/b.h});commit();}}));
   }
   sub(`Distanțe față de: ${f.label}`);
+  const mode=document.createElement('div');mode.className='field';
+  mode.innerHTML='<label>Când schimbi o distanță</label><select><option value="edge">trage marginea, partea opusă rămâne (scalează)</option><option value="move">mută elementul întreg</option></select>';
+  const modeSelect=mode.querySelector('select');modeSelect.value=distanceMode;
+  modeSelect.onchange=()=>{distanceMode=modeSelect.value;};
+  box.appendChild(mode);
   g=grid();
-  g.appendChild(field('Stânga',b.x-p.x,{change:v=>moveTo(p.x+v,b.y)}));
-  g.appendChild(field('Dreapta',p.x+p.w-b.x-b.w,{change:v=>moveTo(p.x+p.w-v-b.w,b.y)}));
-  g.appendChild(field('Sus',b.y-p.y,{change:v=>moveTo(b.x,p.y+v)}));
-  g.appendChild(field('Jos',p.y+p.h-b.y-b.h,{change:v=>moveTo(b.x,p.y+p.h-v-b.h)}));
+  // Edge mode: the edited side moves to the new distance, the opposite side stays where it is.
+  const edge=(side,v)=>{
+    if(distanceMode==='move'){
+      if(side==='left')moveTo(p.x+v,b.y);else if(side==='right')moveTo(p.x+p.w-v-b.w,b.y);
+      else if(side==='top')moveTo(b.x,p.y+v);else moveTo(b.x,p.y+p.h-v-b.h);
+      return;
+    }
+    let x0=b.x,y0=b.y,x1=b.x+b.w,y1=b.y+b.h;
+    if(side==='left')x0=p.x+v;if(side==='right')x1=p.x+p.w-v;if(side==='top')y0=p.y+v;if(side==='bottom')y1=p.y+p.h-v;
+    if(x1-x0<.5||y1-y0<.5)return;
+    fitTo(node,{x:x0,y:y0,w:x1-x0,h:y1-y0},side);
+  };
+  g.appendChild(field('Stânga',b.x-p.x,{change:v=>edge('left',v)}));
+  g.appendChild(field('Dreapta',p.x+p.w-b.x-b.w,{change:v=>edge('right',v)}));
+  g.appendChild(field('Sus',b.y-p.y,{change:v=>edge('top',v)}));
+  g.appendChild(field('Jos',p.y+p.h-b.y-b.h,{change:v=>edge('bottom',v)}));
+  const center=document.createElement('div');center.className='row';
+  const ch=document.createElement('button');ch.textContent='Centrează stânga–dreapta';
+  ch.onclick=()=>moveTo(p.x+(p.w-b.w)/2,b.y);
+  const cv=document.createElement('button');cv.textContent='Centrează sus–jos';
+  cv.onclick=()=>moveTo(b.x,p.y+(p.h-b.h)/2);
+  center.append(ch,cv);box.appendChild(center);
   if(node.kind==='text'){
     sub('Text');
     box.appendChild(field('Conținut',s.txt??node.el.txt,{text:true,change:v=>{setState(node,{txt:v===node.el.txt?undefined:v});commit();}}));
@@ -473,6 +496,28 @@ function renderProps(){
   const reset=document.createElement('button');reset.textContent='Resetează elementul';reset.disabled=!state[node.id];
   reset.onclick=()=>{delete state[node.id];commit();};
   row.append(up,reset);box.appendChild(row);
+}
+
+let distanceMode='edge';
+function fitTo(node,t,side){
+  // Zones take the new box exactly; drawings, images and texts scale evenly and keep the opposite side.
+  const b=Object.assign({},node.abs),k=parentScale(node),s0=st(node);
+  if(!node.el)setState(node,{w:t.w/k,h:t.h/k});
+  else{
+    const r=(side==='left'||side==='right')?t.w/b.w:t.h/b.h;
+    if(node.kind==='text')setState(node,{pt:Math.round((s0.pt??node.el.pt)*r*100)/100});
+    else setState(node,{s:(s0.s||1)*r});
+  }
+  apply();
+  const a=node.abs;
+  let dx,dy;
+  if(!node.el){dx=t.x-a.x;dy=t.y-a.y;}
+  else if(side==='left'){dx=b.x+b.w-a.x-a.w;dy=b.y-a.y;}
+  else if(side==='top'){dx=b.x-a.x;dy=b.y+b.h-a.y-a.h;}
+  else{dx=b.x-a.x;dy=b.y-a.y;}
+  const s=st(node);
+  setState(node,{dx:(s.dx||0)+dx/k,dy:(s.dy||0)+dy/k});
+  commit();
 }
 
 // ---- changes -----------------------------------------------------------------------------------
