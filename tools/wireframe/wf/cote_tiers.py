@@ -125,8 +125,13 @@ class Line:
                     continue
                 candidates[key] = max(weight, candidates.get(key, 0))
         points = [lo, hi]
+        # The chain measures from its first body to its last: an empty end is its own piece, however small.
+        if gaps and gaps[0][0] <= lo + .5:
+            points.append(gaps[0][1])
+        if gaps and gaps[-1][1] >= hi - .5 and gaps[-1][0] not in points:
+            points.append(gaps[-1][0])
         for value in sorted(candidates, key=lambda v: (-candidates[v], v)):
-            if not lo < value < hi or value in points:
+            if not lo < value < hi or value in points or any(abs(value - p) < .5 for p in points):
                 continue
             before = max(p for p in points if p < value)
             after = min(p for p in points if p > value)
@@ -223,7 +228,7 @@ class Plan:
         return (side(n['left']), top, side(n['right']), side(n['bottom']) + 3)
 
 
-def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False):
+def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift=0):
     """Export Cote dimension style; extension lines run past the rail on the side away from the view."""
     c.saveState()
     c.setStrokeColorRGB(.28, .28, .28)
@@ -241,7 +246,7 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False):
         c.line(rail, a[1], rail, b[1])
         for y in (a[1], b[1]):
             c.line(rail - 2, y - 2, rail + 2, y + 2)
-        c.translate(rail - 1.5, (a[1] + b[1]) / 2)
+        c.translate(rail - 1.5, (a[1] + b[1]) / 2 + shift)
         c.rotate(90)
         c.drawCentredString(0, 0, label)
     else:
@@ -252,7 +257,7 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False):
         c.line(a[0], rail, b[0], rail)
         for x in (a[0], b[0]):
             c.line(x - 2, rail - 2, x + 2, rail + 2)
-        c.drawCentredString((a[0] + b[0]) / 2, rail + 1.5, label)
+        c.drawCentredString((a[0] + b[0]) / 2 + shift, rail + 1.5, label)
     c.restoreState()
 
 
@@ -279,12 +284,19 @@ def annotate(canvas, plan, to_page, scale, py):
             rail = edge + outward * (FIRST_RAIL + index * RAIL_STEP)
             pieces = line.chain(lo, hi, pt_scale, fmt)
             report[side].append(dict(tier=line.label, chain=[text for *_, text in pieces]))
-            for a, b, gap, label in pieces:
+            for index_piece, (a, b, gap, label) in enumerate(pieces):
+                # A piece too short for its number gets the number just outside, at the end of the chain.
+                length = (b - a) * pt_scale
+                text_width = stringWidth(label, 'Body', 7)
+                shift = 0
+                if length < text_width + 4:
+                    away = length / 2 + text_width / 2 + 3
+                    shift = -away if index_piece == 0 else away
                 if vertical:
                     pa, pb = [edge, bottom + (a - lo) * pt_scale], [edge, bottom + (b - lo) * pt_scale]
                 else:
                     pa, pb = [left + (a - lo) * pt_scale, edge], [left + (b - lo) * pt_scale, edge]
-                draw_dimension(canvas, pa, pb, rail, label, vertical, outward)
+                draw_dimension(canvas, pa, pb, rail, label, vertical, outward, shift=shift)
     # Overall: outermost below and on the left.
     counts = plan.counts()
     rail = bottom - (FIRST_RAIL + (counts['bottom'] - 1) * RAIL_STEP)
