@@ -18,8 +18,9 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from wf import cote_views
 
-FIRST_RAIL = 16   # pt from the drawing to the first chain, as in Export Cote
-RAIL_STEP = 18    # pt between stacked chains
+FONT = 6          # pt, every dimension number
+FIRST_RAIL = 13   # pt from the drawing to the first chain
+RAIL_STEP = 14    # pt between stacked chains (text 6 pt + air)
 PT_MM = 25.4 / 72
 # A stretch with no body is dimensioned as one total, with no extra text.
 GAP = '{}'
@@ -115,7 +116,7 @@ class Line:
             return empty > (b - a) / 2
 
         def width(text):
-            return stringWidth(text, 'Body', 7) + 8
+            return stringWidth(text, 'Body', FONT) + 8
 
         def label(a, b):
             value = fmt(b - a)
@@ -181,6 +182,10 @@ class Plan:
         tol_u = max(20, .05 * (x1 - x0))
         bottom_middle, bottom_base, top = [], [], []
         left, right = [], []
+        # Middle tiers (open shelves): drawn on the drawing, at their own height, when the view shows
+        # the height; left out of the view from above, where they repeat the front view.
+        self.inner = []
+        upright = tuple(v) == (0, 1, 0)
         # Entries are (box, measured); a bare box counts as measured.
         tiers = [(name, [entry if isinstance(entry[1], bool) else (entry, True) for entry in boxes])
                  for name, boxes in tiers]
@@ -195,6 +200,17 @@ class Plan:
             tv0 = min(s[2][0] for s in spans_u)
             tv1 = max(s[2][1] for s in spans_u)
             line = Line(name, [(a, b, (vb - va) if measured else None) for a, b, (va, vb), measured in spans_u])
+            line.v_range = (tv0, tv1)
+            if middle:
+                if upright:
+                    self.inner.append(line)
+                for a, b, (va, vb), measured in spans_u:
+                    weight = (b - a) if measured else None
+                    if a <= x0 + tol_u:
+                        left.append((va, vb, weight))
+                    if b >= x1 - tol_u:
+                        right.append((va, vb, weight))
+                continue
             if tv1 >= y1 - tol_v and tv0 > y0 + tol_v:
                 top.append((not middle, -tv1, line))
             elif tv0 <= y0 + tol_v:
@@ -256,7 +272,7 @@ class Plan:
     def reserve(self):
         """Space around the view (left, top, right, bottom) in mm, as cote_views.RESERVE."""
         def side(n):
-            return (FIRST_RAIL + (n - 1) * RAIL_STEP + 9) * PT_MM if n else 3
+            return (FIRST_RAIL + (n - 1) * RAIL_STEP + FONT + 2) * PT_MM if n else 3
         n = self.counts()
         top = side(n['top']) + TOP_PADDING if n['top'] else side(0)
         return (side(n['left']), top, side(n['right']), side(n['bottom']) + 3)
@@ -268,7 +284,7 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift
     c.setStrokeColorRGB(.28, .28, .28)
     c.setFillColorRGB(.15, .15, .15)
     c.setLineWidth(.2)
-    c.setFont('Body', 7)
+    c.setFont('Body', FONT)
     if overall:
         c.setFillAlpha(.5)
     over = 3 * outward
@@ -332,7 +348,7 @@ def annotate(canvas, plan, to_page, scale, py):
             for index_piece, (a, b, gap, label) in enumerate(pieces):
                 # A piece too short for its number gets the number just outside, at the end of the chain.
                 length = (b - a) * pt_scale
-                text_width = stringWidth(label, 'Body', 7)
+                text_width = stringWidth(label, 'Body', FONT)
                 shift = raise_ = 0
                 if length < text_width + 4:
                     if index_piece == 0:
@@ -340,12 +356,38 @@ def annotate(canvas, plan, to_page, scale, py):
                     elif index_piece == len(pieces) - 1:
                         shift = length / 2 + text_width / 2 + 3
                     else:
-                        raise_ = 7  # in the middle: one text height above, clear of its neighbours
+                        raise_ = FONT  # in the middle: one text height above, clear of its neighbours
                 if vertical:
                     pa, pb = [edge, bottom + (a - lo) * pt_scale], [edge, bottom + (b - lo) * pt_scale]
                 else:
                     pa, pb = [left + (a - lo) * pt_scale, edge], [left + (b - lo) * pt_scale, edge]
                 draw_dimension(canvas, pa, pb, rail, label, vertical, outward, shift=shift, raise_=raise_)
+    # Middle tiers: on the drawing, grey like the overall, halfway up the tier's top compartment
+    # (the matching piece of the height chain); only the bodies, no empty ends.
+    guides = [line.chain(y0, y1, pt_scale, fmt) for line in plan.sides['left'] + plan.sides['right']]
+    report['inner'] = []
+    for line in plan.inner:
+        tv0, tv1 = line.v_range
+        # The first height chain (left, then right) with pieces inside this tier.
+        inside = next((found for found in ([(a, b) for a, b, gap, _ in pieces if not gap and a >= tv0 - 1 and b <= tv1 + 1]
+                                           for pieces in guides) if found), [])
+        low, high = max(inside) if inside else (tv0, tv1)
+        rail = bottom + ((low + high) / 2 - y0) * pt_scale
+        pieces = [piece for piece in line.chain(x0, x1, pt_scale, fmt) if not piece[2]]
+        report['inner'].append(dict(tier=line.label, chain=[text for *_, text in pieces], at=round((low + high) / 2, 1)))
+        for index_piece, (a, b, _, label) in enumerate(pieces):
+            length = (b - a) * pt_scale
+            text_width = stringWidth(label, 'Body', FONT)
+            shift = raise_ = 0
+            if length < text_width + 4:
+                if index_piece == 0:
+                    shift = -(length / 2 + text_width / 2 + 3)
+                elif index_piece == len(pieces) - 1:
+                    shift = length / 2 + text_width / 2 + 3
+                else:
+                    raise_ = FONT
+            pa, pb = [left + (a - x0) * pt_scale, rail], [left + (b - x0) * pt_scale, rail]
+            draw_dimension(canvas, pa, pb, rail, label, False, 1, overall=True, shift=shift, raise_=raise_)
     # Overall: outermost below and on the left.
     counts = plan.counts()
     rail = bottom - (FIRST_RAIL + (counts['bottom'] - 1) * RAIL_STEP)
