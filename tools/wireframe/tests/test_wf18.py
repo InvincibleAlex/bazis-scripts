@@ -57,6 +57,14 @@ class TierChainTests(unittest.TestCase):
         from wf.cote_tiers import TOP_PADDING
         self.assertGreaterEqual(top, TOP_PADDING + 8)
 
+    def test_loose_panel_next_to_modules_does_not_cut_the_chain(self):
+        # Two wall modules and one long loose panel across both (as a covering strip).
+        tiers = [('Suspendate', [(box(0, 1600, 1200, 2200), True), (box(1200, 1600, 2400, 2200), True),
+                                 (box(0, 1600, 1700, 1618), False)])]
+        plan = Plan(tiers, FRONT, (0, 0, 2400, 2200))
+        pieces = plan.sides['top'][0].chain(0, 2400, .05 * mm, self.fmt)
+        self.assertEqual([text for *_, text in pieces], ['1200', '1200'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -28,7 +28,10 @@ TOP_PADDING = 5
 
 
 def bodies_by_tier(objects):
-    """[(tier name, [3D box per body])]; hardware is left out."""
+    """[(tier name, [(3D box, measured)])]; hardware is left out.
+
+    In a tier with modules (sub-assemblies) only the modules are measured; its loose panels
+    still count as covered space but do not cut the chain."""
     inventory = {row['id']: row for row in objects.inventory}
     children = defaultdict(list)
     for key, row in inventory.items():
@@ -52,9 +55,11 @@ def bodies_by_tier(objects):
     tier_keys = top if len(top) > 1 else top or [root]
     result = []
     for key in tier_keys:
-        boxes = [b for b in (box(child) for child in children[key]) if b]
+        parts = [(b, inventory[child]['role'] == 'assembly') for child in children[key] for b in [box(child)] if b]
+        modules = any(measured for _, measured in parts)
+        boxes = [(b, measured or not modules) for b, measured in parts]
         if not boxes and box(key):
-            boxes = [box(key)]
+            boxes = [(box(key), True)]
         if boxes:
             result.append((inventory[key].get('name') or key, boxes))
     return result
@@ -77,7 +82,8 @@ class Line:
 
     def key(self, lo, hi):
         """Raw breakpoints, to compare chains before the legibility filter."""
-        points = {round(v * 2) / 2 for a, b, _ in self.spans for v in (a, b) if lo + .5 < v < hi - .5}
+        points = {round(v * 2) / 2 for a, b, weight in self.spans if weight is not None
+                  for v in (a, b) if lo + .5 < v < hi - .5}
         return tuple(sorted(points)), tuple(self.gaps(lo, hi))
 
     def gaps(self, lo, hi):
@@ -118,6 +124,8 @@ class Line:
             for v in (g0, g1):
                 candidates[v] = float('inf')
         for a, b, weight in self.spans:
+            if weight is None:
+                continue  # covered space only (loose panel next to modules)
             for v in (a, b):
                 key = round(v, 1)
                 # Body edges close to a gap boundary would hide the gap: the boundary wins.
@@ -158,21 +166,24 @@ class Plan:
         bottom_middle, bottom_base, top = [], [], []
         left, right = [], []
         for name, boxes in tiers:
-            spans_u = [(*project(b, u), project(b, v)) for b in boxes]
+            # Entries are (box, measured); a bare box counts as measured.
+            entries = [entry if isinstance(entry[1], bool) else (entry, True) for entry in boxes]
+            spans_u = [(*project(b, u), project(b, v), measured) for b, measured in entries]
             tv0 = min(s[2][0] for s in spans_u)
             tv1 = max(s[2][1] for s in spans_u)
-            line = Line(name, [(a, b, vb - va) for a, b, (va, vb) in spans_u])
+            line = Line(name, [(a, b, (vb - va) if measured else None) for a, b, (va, vb), measured in spans_u])
             if tv1 >= y1 - tol_v and tv0 > y0 + tol_v:
                 top.append((-tv1, line))
             elif tv0 <= y0 + tol_v:
                 bottom_base.append((tv0, line))
             else:
                 bottom_middle.append((-tv0, line))
-            for (a, b, (va, vb)) in spans_u:
+            for a, b, (va, vb), measured in spans_u:
+                weight = (b - a) if measured else None
                 if a <= x0 + tol_u:
-                    left.append((va, vb, b - a))
+                    left.append((va, vb, weight))
                 if b >= x1 - tol_u:
-                    right.append((va, vb, b - a))
+                    right.append((va, vb, weight))
         # From the drawing outwards: middle tiers first, then the base (then the overall).
         self.sides = {
             'bottom': [line for _, line in sorted(bottom_middle)] + [line for _, line in sorted(bottom_base)],
