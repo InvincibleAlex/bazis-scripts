@@ -53,6 +53,9 @@ class TierChainTests(unittest.TestCase):
         left, top, right, bottom = plan.reserve()
         self.assertGreater(bottom, top)
         self.assertGreater(top, 3)
+        # The top chain keeps clear of the line above the view.
+        from wf.cote_tiers import TOP_PADDING
+        self.assertGreaterEqual(top, TOP_PADDING + 8)
 
 
 if __name__ == '__main__':
