@@ -65,6 +65,14 @@ def bodies_by_tier(objects):
     return result
 
 
+def model_box(objects):
+    """3D box of everything but hardware: what the dimensions measure."""
+    points = [p for _, role, _, lines in objects if role != 'hardware' for line in lines for p in line]
+    if not points:
+        return None
+    return tuple(min(p[i] for p in points) for i in range(3)), tuple(max(p[i] for p in points) for i in range(3))
+
+
 def project(box, axis):
     """Min/max of a 3D box along one view axis (unit vector along x, y or z)."""
     (lo, hi), values = box, []
@@ -157,8 +165,16 @@ class Line:
 class Plan:
     """Chains of one view, per side: bottom/top along the width, left/right along the height."""
 
-    def __init__(self, tiers, basis, bounds):
+    def __init__(self, tiers, basis, bounds, model=None):
         u, v = basis
+        # Dimensions measure the bodies, not the hardware drawn around them (hangers, hinges).
+        # The floor stays where the feet stand: the lowest drawn point when the view looks at the height.
+        if model:
+            x0, x1 = project(model, u)
+            y0, y1 = project(model, v)
+            if tuple(v) == (0, 1, 0):
+                y0 = min(y0, bounds[1])
+            bounds = (x0, y0, x1, y1)
         self.bounds = bounds
         x0, y0, x1, y1 = bounds
         tol_v = max(20, .05 * (y1 - y0))
@@ -239,7 +255,7 @@ class Plan:
         return (side(n['left']), top, side(n['right']), side(n['bottom']) + 3)
 
 
-def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift=0):
+def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift=0, raise_=0):
     """Export Cote dimension style; extension lines run past the rail on the side away from the view."""
     c.saveState()
     c.setStrokeColorRGB(.28, .28, .28)
@@ -257,7 +273,7 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift
         c.line(rail, a[1], rail, b[1])
         for y in (a[1], b[1]):
             c.line(rail - 2, y - 2, rail + 2, y + 2)
-        c.translate(rail - 1.5, (a[1] + b[1]) / 2 + shift)
+        c.translate(rail - 1.5 - raise_, (a[1] + b[1]) / 2 + shift)
         c.rotate(90)
         c.drawCentredString(0, 0, label)
     else:
@@ -268,7 +284,7 @@ def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False, shift
         c.line(a[0], rail, b[0], rail)
         for x in (a[0], b[0]):
             c.line(x - 2, rail - 2, x + 2, rail + 2)
-        c.drawCentredString((a[0] + b[0]) / 2 + shift, rail + 1.5, label)
+        c.drawCentredString((a[0] + b[0]) / 2 + shift, rail + 1.5 + raise_, label)
     c.restoreState()
 
 
@@ -310,15 +326,19 @@ def annotate(canvas, plan, to_page, scale, py):
                 # A piece too short for its number gets the number just outside, at the end of the chain.
                 length = (b - a) * pt_scale
                 text_width = stringWidth(label, 'Body', 7)
-                shift = 0
+                shift = raise_ = 0
                 if length < text_width + 4:
-                    away = length / 2 + text_width / 2 + 3
-                    shift = -away if index_piece == 0 else away
+                    if index_piece == 0:
+                        shift = -(length / 2 + text_width / 2 + 3)
+                    elif index_piece == len(pieces) - 1:
+                        shift = length / 2 + text_width / 2 + 3
+                    else:
+                        raise_ = 7  # in the middle: one text height above, clear of its neighbours
                 if vertical:
                     pa, pb = [edge, bottom + (a - lo) * pt_scale], [edge, bottom + (b - lo) * pt_scale]
                 else:
                     pa, pb = [left + (a - lo) * pt_scale, edge], [left + (b - lo) * pt_scale, edge]
-                draw_dimension(canvas, pa, pb, rail, label, vertical, outward, shift=shift)
+                draw_dimension(canvas, pa, pb, rail, label, vertical, outward, shift=shift, raise_=raise_)
     # Overall: outermost below and on the left.
     counts = plan.counts()
     rail = bottom - (FIRST_RAIL + (counts['bottom'] - 1) * RAIL_STEP)
