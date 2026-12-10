@@ -63,6 +63,26 @@ class SideMarginTests(unittest.TestCase):
     def test_top_margin_is_five_mm(self):
         self.assertEqual(brand_box(settings()['pages']).top, 5)
 
+    def test_identity_text_is_centred_between_the_lines(self):
+        from reportlab.pdfbase import pdfmetrics
+        config = settings()
+        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'identitate.pdf'
+            report = render(path, source, geo, ['03'], config, ROOT)
+            baselines = []
+            def visit(text, cm, tm, font, font_size):
+                if text.strip().startswith('Ansamblu Mobilier'):
+                    baselines.append((297 * 72 / 25.4 - tm[5]) * 25.4 / 72)
+            PdfReader(path).pages[0].extract_text(visitor_text=visit)
+        names = [n for n in ('Body', 'Helvetica') if n in pdfmetrics.getRegisteredFontNames()] or ['Helvetica']
+        face = pdfmetrics.getFont(names[0]).face
+        cap = (getattr(face, 'capHeight', 700) or 700) / 1000 * config['titles']['sheet_pt'] * 25.4 / 72
+        identity, front = report['03']['boxes']['identity'], report['03']['boxes']['front']
+        above = baselines[0] - cap - identity['top']
+        below = front['top'] - baselines[0]
+        self.assertAlmostEqual(above, below, delta=.3)
+
 
 if __name__ == '__main__':
     unittest.main()

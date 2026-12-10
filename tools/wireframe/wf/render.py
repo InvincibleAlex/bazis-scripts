@@ -304,10 +304,15 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     def identity_line(info,title):
         """Rule, model name (BAZIS article) on the left and sheet title on the right."""
         rule(info)
-        text(title,info,5,sheet_pt,right=True,role='demi')
+        # Same space above and below the letters: between this rule and where the content
+        # starts (2 mm under the identity zone, where F3 draws the next line).
+        def baseline(size):
+            return (info.height+2+cap_height(size))/2
+        text(title,info,baseline(sheet_pt),sheet_pt,right=True,role='demi')
         free=info.width-pdfmetrics.stringWidth(title,fonts['demi'],sheet_pt*text_scale)/mm-6
         if free>10:
-            text(fitted(source.get('label') or 'Model',free,model_pt),Box(info.x,info.top,free,info.height),5,model_pt)
+            text(fitted(source.get('label') or 'Model',free,model_pt),Box(info.x,info.top,free,info.height),
+                 baseline(model_pt),model_pt)
     reservations=settings.get('annotation_reservations_mm',{})
     f01=settings.get('f01',{})
     local=os.getenv('LOCALAPPDATA')
