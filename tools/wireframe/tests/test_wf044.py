@@ -31,7 +31,7 @@ class TypeCalibrationTests(unittest.TestCase):
                 reader.pages[0].extract_text(visitor_text=lambda text,u,t,font,pt:sizes.update({text.strip():pt}))
                 self.assertEqual(sizes['Sample item'],expected[0])
                 self.assertEqual(sizes['CODE42'],expected[1])
-                self.assertEqual(sizes['MATERIALE'],9)
+                self.assertEqual(sizes['MATERIALE'],settings['titles']['section_pt'])
 
     def test_occupied_samples_are_measured_and_preserve_articles(self):
         data=catalog(fixture([material(code=str(i)) for i in range(12)]),None)
