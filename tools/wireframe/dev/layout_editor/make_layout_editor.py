@@ -28,7 +28,6 @@ from layout_recorder import RecordingCanvas  # noqa: E402
 def recording():
     """Patch the renderer so every Canvas it opens also records; yields the canvases."""
     import wf.render as render_module
-    from wf import cote_views
     canvases = []
 
     class Canvas(RecordingCanvas):
@@ -37,22 +36,11 @@ def recording():
             canvases.append(self)
 
     keys = list(render_module.CAPTIONS)
-    original_canvas, original_annotate = render_module.Canvas, cote_views.annotate
-
-    def annotate(canvas, *args, **kwargs):
-        # F3 annotates its views in CAPTIONS order: group each view's dimensions.
-        count = getattr(canvas, 'cote_count', 0)
-        canvas.cote_count = count + 1
-        canvas.layout_group = f'{keys[count % len(keys)]}.cote'
-        try:
-            return original_annotate(canvas, *args, **kwargs)
-        finally:
-            canvas.layout_group = None
-
     from wf import cote_tiers
-    original_tiers = cote_tiers.annotate
+    original_canvas, original_tiers = render_module.Canvas, cote_tiers.annotate
 
     def annotate_tiers(canvas, *args, **kwargs):
+        # F3 annotates its views in CAPTIONS order: group each view's dimensions.
         count = getattr(canvas, 'cote_count', 0)
         canvas.cote_count = count + 1
         canvas.layout_group = f'{keys[count % len(keys)]}.cote'
@@ -61,12 +49,11 @@ def recording():
         finally:
             canvas.layout_group = None
 
-    render_module.Canvas, cote_views.annotate, cote_tiers.annotate = Canvas, annotate, annotate_tiers
+    render_module.Canvas, cote_tiers.annotate = Canvas, annotate_tiers
     try:
         yield canvases
     finally:
-        render_module.Canvas, cote_views.annotate, cote_tiers.annotate = (original_canvas, original_annotate,
-                                                                          original_tiers)
+        render_module.Canvas, cote_tiers.annotate = original_canvas, original_tiers
 
 
 def layout_of(canvas, report):

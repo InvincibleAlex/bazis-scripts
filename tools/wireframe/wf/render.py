@@ -368,20 +368,21 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         projection_seconds=perf_counter()-started
         layout_start=perf_counter()
         if sheet=='03':
-            # Dimensions as on the Export Cote 'Vederi — modul' page: chain + overall, below and left.
-            from wf import cote_views
-            cote_views.cote()
-            tiered=settings.get('f03_dimensions')=='niveluri'
-            if tiered:
-                # Test mode: one chain per tier, on every side (wf.cote_tiers).
-                from wf import cote_tiers
-                levels=cote_tiers.bodies_by_tier(objects)
-                body_box=cote_tiers.model_box(objects)
-                plans={key:cote_tiers.Plan(levels,sheet_cameras[key],projected[key][0],body_box) for key in keys}
-                reservations={key:plans[key].reserve() for key in keys}
-            else:
-                reservations={key:cote_views.RESERVE for key in keys}
-            boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
+            # Dimensions: the shared tier module of Export Cote (tier_dimensions), via wf.cote_tiers.
+            from wf import cote_views, cote_tiers
+            levels=cote_tiers.bodies_by_tier(objects)
+            body_box=cote_tiers.model_box(objects)
+            plans={key:cote_tiers.Plan(levels,sheet_cameras[key],projected[key][0],body_box) for key in keys}
+            reservations={key:plans[key].reserve() for key in keys}
+            # Chains that only show the overall at the likely scale need no space around the view.
+            view_bounds={key:value[0] for key,value in projected.items()}
+            trial=fit_orthogonal(boxes,view_bounds,reservations)
+            trial_scale=cote_views.common_scale(fit({key:annotation_slot(trial[key],reservations[key])
+                                                      for key in keys},view_bounds))
+            for key in keys:
+                plans[key].settle(trial_scale*mm,cote_views.cote()['fmt'])
+            reservations={key:plans[key].reserve() for key in keys}
+            boxes=fit_orthogonal(boxes,view_bounds,reservations)
         bounds_by_view={key:value[0] for key,value in projected.items()}
         if sheet=='02' and f02:
             caption_leading=measure('Caption',caption_pt)
@@ -440,8 +441,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 text(label,caption,caption_leading*.75,caption_pt,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
-                draw[key]['annotations']=(cote_tiers.annotate(c,plans[key],to_page,scale,py) if tiered else
-                                          cote_views.annotate(c,segments,bounds,to_page,scale,py))
+                draw[key]['annotations']=cote_tiers.annotate(c,plans[key],to_page,scale,py)
                 label=Box(region.x,region.top+region.height-2,region.width,2)
                 text(CAPTIONS[key],label,0,caption_pt,right=True,role='medium')
                 rule(region)
