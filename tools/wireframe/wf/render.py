@@ -371,7 +371,8 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 # Test mode: one chain per tier, on every side (wf.cote_tiers).
                 from wf import cote_tiers
                 levels=cote_tiers.bodies_by_tier(objects)
-                plans={key:cote_tiers.Plan(levels,sheet_cameras[key],projected[key][0]) for key in keys}
+                body_box=cote_tiers.model_box(objects)
+                plans={key:cote_tiers.Plan(levels,sheet_cameras[key],projected[key][0],body_box) for key in keys}
                 reservations={key:plans[key].reserve() for key in keys}
             else:
                 reservations={key:cote_views.RESERVE for key in keys}
