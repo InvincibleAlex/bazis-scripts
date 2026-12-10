@@ -296,13 +296,17 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             if url.startswith(('https://','http://','mailto:')):
                 c.linkURL(url,(x1-width,y-2,x1,y+size*text_scale*.8),relative=0)
         return area
+    titles=settings.get('titles',{})
+    model_pt=titles.get('model_pt',10)
+    sheet_pt=titles.get('sheet_pt',9)
+    caption_pt=titles.get('caption_pt',8.5)
     def identity_line(info,title):
         """Rule, model name (BAZIS article) on the left and sheet title on the right."""
         rule(info)
-        text(title,info,5,9,right=True,role='demi')
-        free=info.width-pdfmetrics.stringWidth(title,fonts['demi'],9*text_scale)/mm-6
+        text(title,info,5,sheet_pt,right=True,role='demi')
+        free=info.width-pdfmetrics.stringWidth(title,fonts['demi'],sheet_pt*text_scale)/mm-6
         if free>10:
-            text(fitted(source.get('label') or 'Model',free,10),Box(info.x,info.top,free,info.height),5,10)
+            text(fitted(source.get('label') or 'Model',free,model_pt),Box(info.x,info.top,free,info.height),5,model_pt)
     reservations=settings.get('annotation_reservations_mm',{})
     f01=settings.get('f01',{})
     local=os.getenv('LOCALAPPDATA')
@@ -360,7 +364,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             boxes=fit_orthogonal(boxes,{key:value[0] for key,value in projected.items()},reservations)
         bounds_by_view={key:value[0] for key,value in projected.items()}
         if sheet=='02' and f02:
-            caption_leading=measure('Caption',8.5)
+            caption_leading=measure('Caption',caption_pt)
             slots,scale=fit_material_views(boxes['fill'].inset(2),bounds_by_view,caption_leading+1)
         else:
             slots={key:(annotation_slot(boxes[key],reservations.get(key,(13,4,11,10)))
@@ -412,22 +416,22 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 label='Vedere izometrică / Materialitate' if key=='iso' else 'Vedere din față / Materialitate'
                 right,bottom=draw[key]['paper_corners_mm'][1]
                 caption=Box(boxes['fill'].x,bottom+1,right-boxes['fill'].x,caption_leading)
-                text(label,caption,caption_leading*.75,8.5,right=True,role='medium')
+                text(label,caption,caption_leading*.75,caption_pt,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
                 draw[key]['annotations']=cote_views.annotate(c,segments,bounds,to_page,scale,py)
                 label=Box(region.x,region.top+region.height-2,region.width,2)
-                text(CAPTIONS[key],label,0,8,right=True,role='medium')
+                text(CAPTIONS[key],label,0,caption_pt,right=True,role='medium')
                 rule(region)
         cells={}
         if catalogs and sheet=='01':
             batch,size,leading=catalogs
             top=boxes['caption'].top+7
-            text('Vedere izometrică / Wireframe',boxes['caption'],4,8.5,right=True,role='medium')
+            text('Vedere izometrică / Wireframe',boxes['caption'],4,caption_pt,right=True,role='medium')
             cells=editorial.draw(batch[0],c,font,size,leading,articles,top,py,rule,text,mode,full_visuals,
                                  hardware_fonts=fonts,raster_cache=raster_cache)
         elif sheet=='01':
-            text('Vedere izometrică / Wireframe',boxes['caption'],4,8.5,right=True,role='medium')
+            text('Vedere izometrică / Wireframe',boxes['caption'],4,caption_pt,right=True,role='medium')
             for name,label,count in (('materials','MATERIALE',4),('edges','CANTURI',3),('hardware','FERONERIE',6)):
                 region=boxes[name]
                 rule(region)
@@ -439,7 +443,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         elif sheet=='02':
             if native_picture and not f02:
                 data,provenance=native_picture
-                leading=measure('Caption',8.5)
+                leading=measure('Caption',caption_pt)
                 area=boxes['fill'].inset(2)
                 slot=Box(area.x,area.top,area.width,area.height-leading-1)
                 f01_bounds=report.get('01',{}).get('projections',{}).get('iso',{}).get('paper_corners_mm')
@@ -457,7 +461,7 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 top=max(slot.top,min(slot.top+slot.height-h,slot.top+slot.height/2-(py0+py1)*h/(2*rh)))
                 c.drawImage(image,left*mm,py(top+h),width=w*mm,height=h*mm)
                 caption=Box(slot.x,top+h+1,left+w-slot.x,leading)
-                text('Vedere izometrică / Materialitate',caption,leading*.75,8.5,right=True,role='medium')
+                text('Vedere izometrică / Materialitate',caption,leading*.75,caption_pt,right=True,role='medium')
                 pixels=image.getSize()
                 effective=[pixels[0]*25.4/w,pixels[1]*25.4/h]
                 draw['iso']=dict(provenance,printed_mm=[w,h],
