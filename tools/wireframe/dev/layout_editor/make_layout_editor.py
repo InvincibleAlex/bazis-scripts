@@ -49,11 +49,24 @@ def recording():
         finally:
             canvas.layout_group = None
 
-    render_module.Canvas, cote_views.annotate = Canvas, annotate
+    from wf import cote_tiers
+    original_tiers = cote_tiers.annotate
+
+    def annotate_tiers(canvas, *args, **kwargs):
+        count = getattr(canvas, 'cote_count', 0)
+        canvas.cote_count = count + 1
+        canvas.layout_group = f'{keys[count % len(keys)]}.cote'
+        try:
+            return original_tiers(canvas, *args, **kwargs)
+        finally:
+            canvas.layout_group = None
+
+    render_module.Canvas, cote_views.annotate, cote_tiers.annotate = Canvas, annotate, annotate_tiers
     try:
         yield canvases
     finally:
-        render_module.Canvas, cote_views.annotate = original_canvas, original_annotate
+        render_module.Canvas, cote_views.annotate, cote_tiers.annotate = (original_canvas, original_annotate,
+                                                                          original_tiers)
 
 
 def layout_of(canvas, report):

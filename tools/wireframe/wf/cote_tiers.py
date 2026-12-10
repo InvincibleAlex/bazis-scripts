@@ -6,7 +6,7 @@ their direct children are the bodies (modules, loose panels). For each view:
 - along the width: one chain per tier. Tiers that reach the top of the view go above it;
   the others go below, the middle tiers closest to the drawing, then the base, then the overall;
 - along the height: one chain on the left (bodies at the left edge) and one on the right;
-- a stretch with no body of that tier/side becomes one gap dimension ('gol ...');
+- a stretch with no body of that tier/side becomes one dimension with its total;
 - a chain equal to another (or to the overall alone) is drawn once, below/left kept.
 
 Values, legibility rule and drawing style follow Export Cote (shared, read-only).
@@ -21,7 +21,10 @@ from wf import cote_views
 FIRST_RAIL = 16   # pt from the drawing to the first chain, as in Export Cote
 RAIL_STEP = 18    # pt between stacked chains
 PT_MM = 25.4 / 72
-GAP = 'gol {}'
+# A stretch with no body is dimensioned as one total, with no extra text.
+GAP = '{}'
+# Space between the topmost chain and the line that separates the views (mm).
+TOP_PADDING = 5
 
 
 def bodies_by_tier(objects):
@@ -216,7 +219,8 @@ class Plan:
         def side(n):
             return (FIRST_RAIL + (n - 1) * RAIL_STEP + 9) * PT_MM if n else 3
         n = self.counts()
-        return (side(n['left']), side(n['top']), side(n['right']), side(n['bottom']) + 3)
+        top = side(n['top']) + TOP_PADDING if n['top'] else side(0)
+        return (side(n['left']), top, side(n['right']), side(n['bottom']) + 3)
 
 
 def draw_dimension(c, a, b, rail, label, vertical, outward, overall=False):
