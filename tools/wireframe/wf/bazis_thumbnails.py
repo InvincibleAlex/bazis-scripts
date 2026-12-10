@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import runpy
+import socket
 import xml.etree.ElementTree as ET
 
 
@@ -40,19 +41,43 @@ def read_hardware_textures(xml):
     return {key:next(iter(paths)) for key,paths in matches.items() if len(paths)==1}
 
 
+_settings=None
+
+
+def server_address(host):
+    """The driver connects by name very slowly (~15 s); the resolved IP connects at once."""
+    try:
+        return socket.gethostbyname(host)
+    except (OSError,UnicodeError):
+        return host
+
+
+def database_settings():
+    global _settings
+    if _settings is None:
+        configured=os.environ.get('PAIC_WF_MATERIAL_READER')
+        if not configured and os.environ.get('PAIC_ROOT'):
+            configured=Path(os.environ['PAIC_ROOT'])/'Scripts/Export Tabele/tools/read_material_designations.py'
+        if not configured:
+            raise RuntimeError('Configurează cititorul de materiale BAZIS.')
+        reader=runpy.run_path(str(configured))
+        config=json.loads((reader['ROOT']/'runtime.json').read_text(encoding='utf-8-sig'))['database']
+        _settings=dict(config,address=server_address(config['server']),password=reader['password'])
+    return _settings
+
+
 def open_database():
-    configured=os.environ.get('PAIC_WF_MATERIAL_READER')
-    if not configured and os.environ.get('PAIC_ROOT'):
-        configured=Path(os.environ['PAIC_ROOT'])/'Scripts/Export Tabele/tools/read_material_designations.py'
-    if not configured:
-        raise RuntimeError('Configurează cititorul de materiale BAZIS.')
-    reader=runpy.run_path(str(configured))
     import firebirdsql
     from firebirdsql.consts import ISOLATION_LEVEL_READ_COMMITED_RO
-    config=json.loads((reader['ROOT']/'runtime.json').read_text(encoding='utf-8-sig'))['database']
-    return firebirdsql.connect(host=config['server'],port=config['port'],database=config['database'],
-        user=config.get('user','SYSDBA'),password=reader['password'](),charset='UTF8',timeout=5,
-        isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
+    config=database_settings()
+    options=dict(port=config['port'],database=config['database'],user=config.get('user','SYSDBA'),
+        password=config['password'](),charset='UTF8',timeout=5,isolation_level=ISOLATION_LEVEL_READ_COMMITED_RO)
+    try:
+        return firebirdsql.connect(host=config['address'],**options)
+    except Exception:
+        if config['address']==config['server']:
+            raise
+        return firebirdsql.connect(host=config['server'],**options)
 
 
 def read_edge_and_profile_textures(rows):

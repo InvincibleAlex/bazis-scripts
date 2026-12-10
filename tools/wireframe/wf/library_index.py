@@ -82,19 +82,12 @@ class LibraryIndex:
         self.rank_signature=None
         self.documented.clear()
         self.registers=[]
-        for folder,dirs,files in os.walk(self.root,followlinks=False):
-            for name in files:
-                path=Path(folder)/name
-                if path.suffix.casefold() not in IMAGE_SUFFIXES or not path.resolve().is_relative_to(self.root):
-                    continue
-                relative=path.relative_to(self.root).as_posix()
-                try:
-                    s=path.stat()
-                except FileNotFoundError:
-                    continue
-                stamp=[s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_ino,s.st_dev]
+        for relative,path,s in self._images():
+                name=path.name
+                # Size and times only: one directory listing gives them without a network call per file.
+                stamp=[s.st_size,s.st_mtime_ns,s.st_ctime_ns]
                 item=old.get(relative)
-                if item and item['stamp']==stamp and item.get('status')!='inaccessible':
+                if item and item['stamp'][:3]==stamp and item.get('status')!='inaccessible':
                     self.records[relative]=item
                     reused+=1
                 else:
@@ -122,6 +115,33 @@ class LibraryIndex:
         finally:
             temporary.unlink(missing_ok=True)
         return stats
+
+    def _images(self):
+        """Yield (relative, path, stat) for library images, in os.walk order (files before subfolders)."""
+        def scan(folder, prefix, linked):
+            try:
+                entries=list(os.scandir(folder))
+            except OSError:
+                return
+            folders=[]
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.is_symlink():
+                            folders.append((entry,linked or entry.is_junction()))
+                        continue
+                    if os.path.splitext(entry.name)[1].casefold() not in IMAGE_SUFFIXES:
+                        continue
+                    path=Path(entry.path)
+                    # Links can point outside the library; only those need the slow resolve.
+                    if (linked or entry.is_symlink()) and not path.resolve().is_relative_to(self.root):
+                        continue
+                    yield prefix+entry.name,path,entry.stat(follow_symlinks=entry.is_symlink())
+                except OSError:
+                    continue
+            for entry,junction in folders:
+                yield from scan(entry.path,prefix+entry.name+'/',junction)
+        yield from scan(self.root,'',False)
 
     def _relative(self, path):
         source=PureWindowsPath(path)
