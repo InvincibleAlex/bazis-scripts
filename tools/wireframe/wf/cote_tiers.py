@@ -181,15 +181,22 @@ class Plan:
         tol_u = max(20, .05 * (x1 - x0))
         bottom_middle, bottom_base, top = [], [], []
         left, right = [], []
-        for name, boxes in tiers:
-            # Entries are (box, measured); a bare box counts as measured.
-            entries = [entry if isinstance(entry[1], bool) else (entry, True) for entry in boxes]
+        # Entries are (box, measured); a bare box counts as measured.
+        tiers = [(name, [entry if isinstance(entry[1], bool) else (entry, True) for entry in boxes])
+                 for name, boxes in tiers]
+        # A middle tier (neither on the floor nor up to the top, e.g. open shelves) is drawn
+        # closest to the view on whichever side it lands; the outer tiers go outside it.
+        floor = min(b[0][1] for _, entries in tiers for b, _ in entries)
+        ceiling = max(b[1][1] for _, entries in tiers for b, _ in entries)
+        for name, entries in tiers:
+            middle = (min(b[0][1] for b, _ in entries) > floor + 20 and
+                      max(b[1][1] for b, _ in entries) < ceiling - 20)
             spans_u = [(*project(b, u), project(b, v), measured) for b, measured in entries]
             tv0 = min(s[2][0] for s in spans_u)
             tv1 = max(s[2][1] for s in spans_u)
             line = Line(name, [(a, b, (vb - va) if measured else None) for a, b, (va, vb), measured in spans_u])
             if tv1 >= y1 - tol_v and tv0 > y0 + tol_v:
-                top.append((-tv1, line))
+                top.append((not middle, -tv1, line))
             elif tv0 <= y0 + tol_v:
                 bottom_base.append((tv0, line))
             else:
@@ -203,7 +210,7 @@ class Plan:
         # From the drawing outwards: middle tiers first, then the base (then the overall).
         self.sides = {
             'bottom': [line for _, line in sorted(bottom_middle)] + [line for _, line in sorted(bottom_base)],
-            'top': [line for _, line in sorted(top)],
+            'top': [line for *_, line in sorted(top, key=lambda row: row[:2])],
             'left': [Line('stânga', left)] if left else [],
             'right': [Line('dreapta', right)] if right else [],
         }

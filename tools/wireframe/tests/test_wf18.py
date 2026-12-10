@@ -73,6 +73,15 @@ class TierChainTests(unittest.TestCase):
         self.assertEqual([p[3] for p in kept[0]], ['2900'])
         self.assertEqual([p[3] for p in kept[1]], ['1000', '1900', '1400'])
 
+    def test_middle_tier_is_closest_on_the_top_side_too(self):
+        # Seen from above (depth upwards): shelves and wall units both reach the back.
+        top_view = ((1, 0, 0), (0, 0, -1))
+        tiers = [('Baza', [box(0, 0, 2900, 900, 0, 600)]),
+                 ('Intermediar', [box(0, 900, 1000, 1600, 10, 160), box(1000, 900, 2900, 1600, 10, 160)]),
+                 ('Suspendate', [box(0, 1600, 2000, 2200, 0, 320), box(2000, 1600, 4300, 2200, 0, 320)])]
+        plan = Plan(tiers, top_view, (0, -600, 4300, 0))
+        self.assertEqual([line.label for line in plan.sides['top']], ['Intermediar', 'Suspendate'])
+
 
 if __name__ == '__main__':
     unittest.main()
