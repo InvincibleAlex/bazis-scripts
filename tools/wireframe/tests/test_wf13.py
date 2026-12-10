@@ -96,6 +96,23 @@ class BrandHeaderTests(unittest.TestCase):
         self.assertNotIn('logo', report['03']['boxes'])
         self.assertIn('Proiect Fara Logo', text)
 
+    def test_address_lines_can_link_to_the_map(self):
+        source, geo = normalize(capture([box(0, 0, 0, 500, 800, 400)]))
+        place = 'https://maps.example/loc'
+        footer = {'left': [{'text': 'Strada Test, nr. 1', 'url': place}, {'text': '700000 Oras', 'url': place}],
+                  'right': [{'text': 'www.exemplu.ro', 'url': 'https://www.exemplu.ro'}]}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'harta.pdf'
+            render(path, source, geo, ['03'], settings(), ROOT, brand={'project': 'Proiect 1', 'footer': footer})
+            page = PdfReader(path).pages[0]
+            links = [a.get_object() for a in page.get('/Annots', [])]
+            text = page.extract_text()
+        uris = [a['/A']['/URI'] for a in links]
+        self.assertEqual(uris.count(place), 2)
+        left_link = next(a for a in links if a['/A']['/URI'] == place)
+        self.assertLess(float(left_link['/Rect'][0]), 100)  # on the left half of the sheet
+        self.assertIn('Strada Test, nr. 1', text)
+
 
 if __name__ == '__main__':
     unittest.main()

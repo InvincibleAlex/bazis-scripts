@@ -264,13 +264,19 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     def draw_footer():
         """Address on the left, e-mail and site on the right as links. No page numbers."""
         data=brand.get('footer') or {}
-        left=[str(x) for x in data.get('left') or [] if str(x).strip()]
-        right=[x for x in data.get('right') or [] if isinstance(x,dict) and str(x.get('text') or '').strip()]
+        def items(side):
+            # A line is plain text or {"text", "url", "underline"}; both sides can hold links.
+            rows=[]
+            for x in data.get(side) or []:
+                row=dict(x) if isinstance(x,dict) else {'text':x}
+                if str(row.get('text') or '').strip():
+                    rows.append(row)
+            return rows
+        left,right=items('left'),items('right')
         if not left and not right:
             return None
         area=footer_box(settings.get('pages',{}))
         size=brand_settings.get('footer_pt',7.5)
-        lines=max(len(left),len(right))
         # No padding below: the descent of the last line sits on the footer's bottom edge.
         face=pdfmetrics.getFont(fonts['regular']).face
         descent=abs(getattr(face,'descent',-250) or -250)/1000*size*text_scale/mm
@@ -278,23 +284,22 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         def baseline_of(i,count):
             return area.height-descent-(count-1-i)*leading
         half=area.width/2-2
-        for i,label in enumerate(left):
-            text(fitted(label,half,size),Box(area.x,area.top,half,area.height),baseline_of(i,len(left)),size)
-        for i,item in enumerate(right):
-            label=fitted(item['text'],half,size)
-            box=Box(area.x+area.width-half,area.top,half,area.height)
-            baseline=baseline_of(i,len(right))
-            text(label,box,baseline,size,right=True)
-            width=pdfmetrics.stringWidth(label,fonts['regular'],size*text_scale)
-            x1=(area.x+area.width)*mm
-            y=py(area.top+baseline)
-            if item.get('underline'):
-                c.setStrokeColorRGB(.24,.24,.24)
-                c.setLineWidth(.15)
-                c.line(x1-width,y-1.2,x1,y-1.2)
-            url=str(item.get('url') or '')
-            if url.startswith(('https://','http://','mailto:')):
-                c.linkURL(url,(x1-width,y-2,x1,y+size*text_scale*.8),relative=0)
+        for rows,on_right in ((left,False),(right,True)):
+            for i,item in enumerate(rows):
+                label=fitted(str(item['text']),half,size)
+                box=Box(area.x+area.width-half if on_right else area.x,area.top,half,area.height)
+                baseline=baseline_of(i,len(rows))
+                text(label,box,baseline,size,right=on_right)
+                width=pdfmetrics.stringWidth(label,fonts['regular'],size*text_scale)
+                x0=(area.x+area.width)*mm-width if on_right else area.x*mm
+                y=py(area.top+baseline)
+                if item.get('underline'):
+                    c.setStrokeColorRGB(.24,.24,.24)
+                    c.setLineWidth(.15)
+                    c.line(x0,y-1.2,x0+width,y-1.2)
+                url=str(item.get('url') or '')
+                if url.startswith(('https://','http://','mailto:')):
+                    c.linkURL(url,(x0,y-2,x0+width,y+size*text_scale*.8),relative=0)
         return area
     titles=settings.get('titles',{})
     model_pt=titles.get('model_pt',10)
