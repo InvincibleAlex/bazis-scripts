@@ -175,7 +175,7 @@ def load_viewport_picture(path, provenance):
 
 
 def render(path, source, objects, sheets, settings, base, debug=False, trace=None, articles=None,
-           f02=None, progress=None, native_picture=None, brand=None):
+           f02=None, progress=None, native_picture=None, brand=None, layout=None):
     if settings.get('native_fonts'):
         faces,reason=native_fonts()
         fonts={role:entry[0] for role,entry in faces.items()}
@@ -188,7 +188,12 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
         fonts=dict.fromkeys(('regular','medium','demi','hardware_name','hardware_code'),
                             choose_font(settings,base))
     font=fonts['regular']
-    c=Canvas(str(path), pagesize=(PAGE[0]*mm,PAGE[1]*mm), pageCompression=1,invariant=1,
+    if layout is not None:
+        # The layout editor needs every drawn element; the plain Canvas stays the default.
+        from wf.layout_recorder import RecordingCanvas as canvas_class
+    else:
+        canvas_class=Canvas
+    c=canvas_class(str(path), pagesize=(PAGE[0]*mm,PAGE[1]*mm), pageCompression=1,invariant=1,
              initialFontName=font)
     c.setTitle('Export Wireframe / Cadru')
     text_scale=settings.get('size_scale',1.0)
@@ -415,7 +420,9 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                 text(label,caption,caption_leading*.75,8.5,right=True,role='medium')
             if sheet=='03':
                 region=boxes[key]
+                c.layout_group=f'{key}.cote'
                 draw[key]['annotations']=cote_views.annotate(c,segments,bounds,to_page,scale,py)
+                c.layout_group=None
                 label=Box(region.x,region.top+region.height-2,region.width,2)
                 text(CAPTIONS[key],label,0,8,right=True,role='medium')
                 rule(region)
@@ -522,4 +529,6 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
     except Exception as error:
         raise RuntimeError(f'Finalizarea documentului PDF: {error}') from error
     report[sheets[-1]]['pdf_save_seconds']=perf_counter()-output_start
+    if layout is not None:
+        layout.update(pages=c.pages,images=c.images,fonts=c.fonts(),boxes=report)
     return report
