@@ -167,21 +167,31 @@ class Line:
 
 
 def merge_side_by_side(lines):
-    """Tiers on the same side whose widths do not overlap (modules next to each other) form one chain."""
-    merged = []
+    """Tiers on the same side whose widths do not overlap (modules next to each other) form one chain.
+
+    In such a chain each tier is one body, measured from its leftmost to its rightmost point,
+    so the chain reads module, space, module... (not the boards inside each module)."""
+    def whole(line):
+        weights = [w for _, _, w in line.spans if w is not None]
+        return (min(a for a, _, _ in line.spans), max(b for _, b, _ in line.spans), max(weights) if weights else 1)
+
+    groups = []
     for line in lines:
-        a0 = min(a for a, _, _ in line.spans)
-        b0 = max(b for _, b, _ in line.spans)
-        for other in merged:
-            a1 = min(a for a, _, _ in other.spans)
-            b1 = max(b for _, b, _ in other.spans)
-            if b0 <= a1 + 1 or b1 <= a0 + 1:
-                other.spans = other.spans + line.spans
-                other.label = other.label + ' + ' + line.label
-                other.v_range = (min(other.v_range[0], line.v_range[0]), max(other.v_range[1], line.v_range[1]))
+        a0, b0, _ = whole(line)
+        for group in groups:
+            if all(b0 <= whole(other)[0] + 1 or whole(other)[1] <= a0 + 1 for other in group):
+                group.append(line)
                 break
         else:
-            merged.append(line)
+            groups.append([line])
+    merged = []
+    for group in groups:
+        if len(group) == 1:
+            merged.append(group[0])
+            continue
+        line = Line(' + '.join(member.label for member in group), [whole(member) for member in group])
+        line.v_range = (min(m.v_range[0] for m in group), max(m.v_range[1] for m in group))
+        merged.append(line)
     return merged
 
 
