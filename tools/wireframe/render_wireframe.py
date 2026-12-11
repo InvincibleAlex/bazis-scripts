@@ -21,7 +21,7 @@ from wf.capture import normalize
 from wf.render import render
 from wf.editorial import CapacityError
 from wf.articles import (catalog, from_capture, public_report, apply_candidate_preview,
-                         apply_commercial_specification, hardware_title)
+                         apply_commercial_specification, hardware_title, hide_connectors)
 
 
 def project_header(source, today=None):
@@ -62,6 +62,31 @@ def progress(message, sheet=None):
 def names(rows, key='name'):
     shown=', '.join(r.get(key) or r.get('code') or '?' for r in rows[:3])
     return shown+(' …' if len(rows)>3 else '')
+
+
+HARDWARE_FILTER=ROOT/'resources'/'f01-feronerie-filtru.json'
+
+
+def hide_hardware_connectors(evidence,xml,read_groups=None):
+    """F1 hardware list without connectors (screws, dowels...): groups listed in the filter file."""
+    try:
+        rules=json.loads(HARDWARE_FILTER.read_text(encoding='utf-8-sig'))
+    except (OSError,ValueError) as error:
+        progress(f'Filtrul de feronerie nu a putut fi citit ({type(error).__name__}); se afișează toată feroneria','F01')
+        return []
+    if read_groups is None:
+        from wf.bazis_thumbnails import read_hardware_groups as read_groups
+    try:
+        groups=read_groups(xml)
+    except Exception as error:
+        groups={}
+        progress(f'Grupele din baza BAZIS nu au putut fi citite ({type(error).__name__}); '
+                 'conectorii se ascund doar după cod','F01')
+    hidden=hide_connectors(evidence,groups,rules)
+    if hidden:
+        shown=', '.join(row['name'] for row in hidden[:4])+(' …' if len(hidden)>4 else '')
+        progress(f'{len(hidden)} conectori ascunși de pe F1 ({shown})','F01')
+    return hidden
 
 
 def commercial_summary(evidence):
@@ -180,6 +205,7 @@ def main():
                                                     thumbnails=thumbnails)
             for line in commercial_summary(evidence):
                 progress(line,'F01')
+            hide_hardware_connectors(evidence,xml)
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
             progress('Fără XML: feroneria vine doar din model, fără cantități','F01')
