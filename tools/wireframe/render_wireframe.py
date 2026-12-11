@@ -7,6 +7,7 @@ import gzip
 from time import perf_counter, time
 from contextlib import nullcontext
 import json
+import shutil
 import os
 import re
 import sys
@@ -353,15 +354,9 @@ def main():
                 start=perf_counter()
                 progress(stage)
                 if diag_dir is not None:
-                    if os.name=='nt':
-                        staged.rename(a.diagnostic)
-                    else:
-                        os.link(staged,a.diagnostic)
+                    publish(staged,a.diagnostic)
                     diagnostic_created=True
-                if os.name=='nt':
-                    candidate.rename(a.output)
-                else:
-                    os.link(candidate,a.output)
+                publish(candidate,a.output)
                 progress(f'{stage}: {perf_counter()-start:.2f} s')
         except Exception as error:
             if diagnostic_created:
@@ -374,6 +369,26 @@ def main():
     if started.isdecimal():
         progress(f'Timp total până la publicare: {max(0,time()-int(started)/1000):.2f} s')
     console_event('PUBLICARE_CONFIRMATA')
+
+
+def publish(staged,target):
+    """Copy the staged file next to the target, then rename it into place.
+
+    The staging folder is private (Python's temporary folders get a restricted ACL); a renamed
+    file would keep that ACL and, written by an elevated BAZIS, be unreadable for the user.
+    A file created in the destination folder takes that folder's permissions instead."""
+    temporary=target.with_name('.'+target.name+'.publish')
+    try:
+        with staged.open('rb') as source, temporary.open('xb') as copy:
+            shutil.copyfileobj(source,copy,1024*1024)
+            copy.flush()
+            os.fsync(copy.fileno())
+        if os.name=='nt':
+            temporary.rename(target)  # fails if the target exists, as before
+        else:
+            os.link(temporary,target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 if __name__=='__main__':
