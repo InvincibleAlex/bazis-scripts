@@ -371,6 +371,7 @@
         }
         return {nodes:nodes,state:'read'};
     }
+    var withoutGeometry=[];
     var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
     while(pending.length){
         var next=pending.pop(),obj=next.object;
@@ -403,9 +404,30 @@
                 item.edge_refs=wire.refs;
                 item.edge_status='native';
             } catch(error) {
-                if(!audit) throw error;
-                item.edge_status='unavailable';
-                item.edge_error=String(error.message||error);
+                if(audit){
+                    item.edge_status='unavailable';
+                    item.edge_error=String(error.message||error);
+                } else {
+                    // No native edges (e.g. a board inside a body subtraction): draw it from its
+                    // surface when it has one, otherwise leave it out instead of stopping the export.
+                    var mesh=surfaces.nativeSurface(obj,vector);
+                    var boundary=mesh.surface_status==='native'?surfaces.meshBoundary(mesh.faces):{segments:[],refs:[]};
+                    if(boundary.segments.length && boundary.segments.length<=100000){
+                        kind='solid';
+                        item.role='solid';
+                        item.native_type_diagnostic={uid:obj.UID,name:item.name||'',state:'native_mesh_unclassified_solid',
+                                                     reason:'native_edges_unavailable'};
+                        fallback={role:'solid',wire:boundary,surface:mesh,diagnostic:item.native_type_diagnostic};
+                        wire=boundary;
+                        item.edges=wire.segments;
+                        item.edge_refs=wire.refs;
+                    } else {
+                        item.visible=false;
+                        item.edge_status='unavailable';
+                        item.edge_error=String(error.message||error);
+                        withoutGeometry.push(String(obj.UID));
+                    }
+                }
             }
             var phase=Date.now();
             var surface=fallback && fallback.surface ? fallback.surface : surfaces.nativeSurface(obj,vector);
@@ -552,6 +574,9 @@
             throw Error('Contextul activ sau fi\u0219ierul surs\u0103 s-a schimbat.');
         writeCapture(capture,payload);
         progress('Captur\u0103 \u00eencheiat\u0103: '+objects.length+' obiecte');
+        if(withoutGeometry.length)
+            progress('Obiecte f\u0103r\u0103 geometrie proprie (de ex. \u00een \u201eSc\u0103dere corpuri\u201d), l\u0103sate deoparte: UID '+
+                     withoutGeometry.slice(0,10).join(', ')+(withoutGeometry.length>10?' \u2026':''));
         if(unclassified)
             progress('Obiecte cu tip neconfirmat si fara geometrie reprezentabila: '+unclassified+
                      '. Pastrate in inventar; vezi diagnosticul JSON.');
