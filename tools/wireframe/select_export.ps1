@@ -4,7 +4,18 @@ function Trace-Startup($step) {
     try { [IO.File]::AppendAllText($log, ([DateTime]::UtcNow.ToString('o') + ' PS ' + $step + "`r`n")) }
     catch {}
 }
-Trace-Startup 'intrare PowerShell'
+function Stop-Now {
+    # The file dialogs load shell extensions (OneDrive, archivers...) that can keep PowerShell
+    # alive after the answer; BAZIS waits for this process, so it ends here, at once.
+    try { [Console]::Out.Flush() } catch {}
+    Trace-Startup 'ieșire'
+    Add-Type -Namespace Paic -Name Exit -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr process, uint code); [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();'
+    [void][Paic.Exit]::TerminateProcess([Paic.Exit]::GetCurrentProcess(), 0)
+}
+function Send-Result($json) {
+    [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
+    Stop-Now
+}Trace-Startup 'intrare PowerShell'
 Add-Type -AssemblyName System.Windows.Forms
 Trace-Startup 'WinForms încărcat'
 $filename = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PAIC_WF_MODEL64))
@@ -15,10 +26,9 @@ if ($env:PAIC_WF_PICTURE_ONLY -eq '1') {
         $picker.Filter = 'Imagine BAZIS (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg'
         $picker.InitialDirectory = [IO.Path]::GetDirectoryName($filename)
         if ($picker.ShowDialog() -eq 'OK') {
-            $json = @{ picture = $picker.FileName } | ConvertTo-Json -Compress
-            [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+            Send-Result (@{ picture = $picker.FileName } | ConvertTo-Json -Compress)
         }
-        return
+        Stop-Now
     } finally { $picker.Dispose() }
 }
 $form = New-Object Windows.Forms.Form
@@ -82,10 +92,10 @@ try {
     Trace-Startup 'afișare selecție foi'
     $answer = $form.ShowDialog($owner)
     Trace-Startup ('selecție foi: ' + $answer)
-    if ($answer -ne 'OK') { return }
+    if ($answer -ne 'OK') { Stop-Now }
     $sheets = @($choices.Keys | Where-Object { $buttons[$_].Enabled -and $buttons[$_].Checked } |
         ForEach-Object { $_.Substring(1) })
-    if (!$sheets.Count) { return }
+    if (!$sheets.Count) { Stop-Now }
     $mode = ($sheets | ForEach-Object { 'F' + $_ }) -join '+'
     $save = New-Object Windows.Forms.SaveFileDialog
     try {
@@ -112,9 +122,7 @@ try {
             finally {
                 if ($temporary) { try { [IO.File]::Delete($temporary) } catch {} }
             }
-            $json = @{ sheets = $sheets; output = $save.FileName } | ConvertTo-Json -Compress
-            [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
-            break
+            Send-Result (@{ sheets = $sheets; output = $save.FileName } | ConvertTo-Json -Compress)
         }
     } finally {
         $save.Dispose()
@@ -123,3 +131,4 @@ try {
     $form.Dispose()
     $owner.Dispose()
 }
+Stop-Now
