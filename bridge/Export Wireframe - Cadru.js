@@ -76,6 +76,29 @@
         trace(raw?'dialog confirmat':'dialog anulat');
         return raw ? JSON.parse(Buffer.from(raw,'base64').toString('utf8')) : null;
     }
+    function writeCapture(file, data) {
+        // Piece by piece: one huge JSON string does not fit the 32-bit BAZIS memory on big models.
+        var fd=fs.openSync(file,'w');
+        try {
+            var first=true;
+            fs.writeSync(fd,'{');
+            Object.keys(data).forEach(function(key){
+                var value=data[key];
+                if(value===undefined || typeof value==='function') return;
+                fs.writeSync(fd,(first?'':',')+JSON.stringify(key)+':');
+                first=false;
+                if(Array.isArray(value)){
+                    fs.writeSync(fd,'[');
+                    for(var i=0;i<value.length;i++){
+                        var item=JSON.stringify(value[i]);
+                        fs.writeSync(fd,(i?',':'')+(item===undefined?'null':item));
+                    }
+                    fs.writeSync(fd,']');
+                } else fs.writeSync(fd,JSON.stringify(value));
+            });
+            fs.writeSync(fd,'}');
+        } finally { fs.closeSync(fd); }
+    }
     function startConsole() {
         var consolePath=path.join(root,'progress_console.ps1');
         if(!fs.existsSync(consolePath)) throw Error('Lipseste consola: '+consolePath);
@@ -527,7 +550,7 @@
         if(currentModel!==filename || Model!==modelAtStart ||
             crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex')!==modelHash)
             throw Error('Contextul activ sau fi\u0219ierul surs\u0103 s-a schimbat.');
-        fs.writeFileSync(capture,JSON.stringify(payload),'utf8');
+        writeCapture(capture,payload);
         progress('Captur\u0103 \u00eencheiat\u0103: '+objects.length+' obiecte');
         if(unclassified)
             progress('Obiecte cu tip neconfirmat si fara geometrie reprezentabila: '+unclassified+
