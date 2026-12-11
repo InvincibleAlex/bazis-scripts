@@ -194,6 +194,43 @@ def from_capture(payload):
                 geometry_only=geometry_only,provenance='Native carriers; commercial coverage unverified')
 
 
+def plain(text):
+    """Group names and codes compared without case, diacritics or extra spaces."""
+    folded=unicodedata.normalize('NFKD',str(text or '').casefold())
+    return ' '.join(''.join(c for c in folded if not unicodedata.combining(c)).split())
+
+
+def hide_connectors(evidence, groups, rules):
+    """Drop connectors (screws, dowels, Minifix...) from the F1 hardware list.
+
+    groups: {BAZIS material id: [group names, from the item's own group up to the root]};
+    rules: {"ascunde_grupe": [...], "ascunde_coduri": [...], "arata_coduri": [...]}.
+    A row is hidden when every material id behind it sits in a hidden group (at any level),
+    or when its code is listed to hide; a code listed to show always stays.
+    Returns the hidden rows; evidence['rows'] keeps the others."""
+    hidden_groups={plain(x) for x in rules.get('ascunde_grupe') or []}
+    hide_codes={plain(x) for x in rules.get('ascunde_coduri') or []}
+    show_codes={plain(x) for x in rules.get('arata_coduri') or []}
+    kept,hidden=[],[]
+    for row in evidence['rows']:
+        if row.get('section')!='hardware':
+            kept.append(row)
+            continue
+        code=plain(row.get('code'))
+        chains=[groups.get(str(i)) for i in row.get('material_ids') or []]
+        by_group=bool(chains) and all(chain and any(plain(g) in hidden_groups for g in chain) for chain in chains)
+        if code and code in show_codes:
+            kept.append(row)
+        elif (code and code in hide_codes) or by_group:
+            hidden.append(dict(code=row.get('code'),name=row.get('name'),
+                               groups=next((c for c in chains if c),None)))
+        else:
+            kept.append(row)
+    evidence['rows']=kept
+    evidence['hidden_hardware']=hidden
+    return hidden
+
+
 def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=None):
     """Apply the same M3, unit and hierarchical quantity contract as Export Cote."""
     if sha256(data).hexdigest()!=expected_hash:
@@ -260,7 +297,9 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
         confirmed.append(dict(section='hardware',kind='commercial',code=code,name=name,
             source='BAZIS MakeXMLSpecification',document=expected_hash,commercial_id=(unit,material_id),
             quantity=format(count,'f'),unit=unit,native_refs=[dict(uid=r.get('uid'),root_uid=r.get('root_uid'))
-                for r in refs],manufacturer=next(iter(manufacturers[key])) if len(manufacturers[key])==1 else None))
+                for r in refs],manufacturer=next(iter(manufacturers[key])) if len(manufacturers[key])==1 else None,
+            # BAZIS material ids, for the group filter of the F1 hardware list.
+            material_ids=sorted(i for i in material_ids[key] if i)))
         if thumbnails and len(material_ids[key])==1:
             local_id=next(iter(material_ids[key]))
             if local_id and (thumbnail:=thumbnails.get((local_id,name))):

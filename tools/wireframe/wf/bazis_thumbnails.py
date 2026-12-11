@@ -41,6 +41,49 @@ def read_hardware_textures(xml):
     return {key:next(iter(paths)) for key,paths in matches.items() if len(paths)==1}
 
 
+def hardware_ids(xml):
+    """BAZIS material ids of the pieces (buc./set) listed in the XML specification."""
+    ids=set()
+    for item in ET.fromstring(xml).iter('ОсновнойМатериал'):
+        key=item.findtext('ID','').strip()
+        if key.isascii() and key.isdecimal() and item.findtext('ЕдИзм','').strip() in ('buc.','set'):
+            ids.add(int(key))
+    return ids
+
+
+def read_hardware_groups(xml):
+    """{material id: [its group, parent group, ... up to the root]} from the BAZIS material base."""
+    ids=hardware_ids(xml)
+    if not ids:
+        return {}
+    connection=open_database()
+    try:
+        cursor=connection.cursor()
+        cursor.execute('SELECT MON$READ_ONLY FROM MON$TRANSACTIONS WHERE MON$TRANSACTION_ID=CURRENT_TRANSACTION')
+        if cursor.fetchone()!=(1,):
+            raise RuntimeError('Tranzacția BAZIS nu este doar în citire.')
+        cursor.execute('SELECT ID_GRM, NAME_GROUP, ENTRY FROM GROUP_MATERIAL')
+        tree={group:((name or '').strip(),parent) for group,name,parent in cursor.fetchall()}
+        owners={}
+        ordered=sorted(ids)
+        for start in range(0,len(ordered),250):
+            # IDs are validated integers from the XML.
+            sql_ids=','.join(str(material_id) for material_id in ordered[start:start+250])
+            cursor.execute('SELECT ID_M, ID_GRM FROM MATERIAL WHERE ID_M IN ('+sql_ids+')')
+            owners.update(cursor.fetchall())
+    finally:
+        connection.close()
+    result={}
+    for material_id,group in owners.items():
+        chain,seen=[],set()
+        while group in tree and group not in seen:
+            seen.add(group)
+            name,group=tree[group]
+            chain.append(name)
+        result[str(material_id)]=chain
+    return result
+
+
 _settings=None
 
 
