@@ -50,6 +50,15 @@ class TierDimensions(unittest.TestCase):
         self.assertEqual(len(plan.sides['bottom']), 1)
         self.assertEqual(plan.inner, [])
 
+    def test_modules_side_by_side_are_measured_whole_with_the_space_between(self):
+        # Two stands, each built from loose boards (frame, inner graphic panel, legs), 160 apart.
+        def stand(x):
+            return [box(x, 0, x + 1000, 1750), box(x + 120, 400, x + 880, 1650), box(x + 220, 0, x + 300, 400)]
+        tiers = [('Suport 1', stand(0)), ('Suport 2', stand(1160))]
+        plan = Plan(tiers, FRONT, (0, 0, 2160, 1750))
+        pieces = plan.sides['bottom'][0].chain(0, 2160, .05 * 72 / 25.4, fmt)
+        self.assertEqual([text for *_, text in pieces], ['1000', '160', '1000'])
+
     def test_view_sheet_draws_the_shared_dimensions(self):
         from export_assembly import box_edges
         from model_views import write_model_views
