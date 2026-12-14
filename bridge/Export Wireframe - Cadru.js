@@ -168,7 +168,8 @@
         catch(error) { return false; }
     }
     function auxiliary(obj) {
-        return instance(obj,typeof TModelLimits==='undefined'?null:TModelLimits) ||
+        return instance(obj,typeof TSize3D==='undefined'?null:TSize3D) ||
+            instance(obj,typeof TModelLimits==='undefined'?null:TModelLimits) ||
             is('ObjectIsLimits',obj) || is('ObjectIsSize3D',obj) || is('ObjectIsContour3D',obj) || is('ObjectIsCustomGroove',obj);
     }
     function role(obj) {
