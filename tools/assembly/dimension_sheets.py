@@ -1,6 +1,7 @@
 """Two-sided native board sheets; all view transforms are presentation only."""
 from export_performance import measured
 import math
+from stroke_segments import StrokeSegments
 from reportlab.lib.units import mm
 from dimension_sections import cross_section,section_label,draw_detail,draw_section_mark,DETAIL_WIDTH,DETAIL_HEIGHT,DETAIL_GAP,SECTIONS_PER_PAGE
 from dimension_annotations import AnnotationLayout
@@ -479,16 +480,25 @@ def draw_view(c,p,lo,hi,contour,edges,holes,cuts,loops,bands,back,base,portrait=
     native=lambda p:project(convert(p))
     c.annotation_layout=AnnotationLayout(placement['bounds'])
     if cleanup_report is not None:c.annotation_layout.start_cleanup()
+    strokes=StrokeSegments()
+    curves=[]
+    def add_outline(elements,color):
+        for element in elements:
+            if element.get('type')=='line':
+                strokes.add(native(xy(element['start'])),native(xy(element['end'])),color,.25)
+            else:
+                curves.append((element,color))
     if contour:
-        c.setStrokeColor(INK);c.setLineWidth(.25)
-        for e in flatten(contour):curve(c,e,native)
+        add_outline(flatten(contour),INK)
     else:
-        c.setStrokeColor(INK);c.setLineWidth(.25)
-        for a,b in edges:c.line(*native(a),*native(b))
+        for a,b in edges:strokes.add(native(a),native(b),INK,.25)
     for loop in loops:
         hatch_closed_opening(c,loop,convert,project)
-        c.setStrokeColor(THROUGH if loop['interior'] else INK)
-        for e in loop['elements']:curve(c,e,native)
+        add_outline(loop['elements'],THROUGH if loop['interior'] else INK)
+    for element,color in curves:
+        c.setStrokeColor(color);c.setLineWidth(.25)
+        curve(c,element,native)
+    strokes.draw(c)
     # Contour vertices are located from the view origin, with common coordinates stacked once.
     outer=[xy(e[key]) for loop in loops if not loop['interior'] for e in loop['elements'] for key in ['start','end'] if key in e]
     draw_hidden_machining(c,holes,cuts,back,convert,project)

@@ -8,6 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 from assembly_fonts import register_body_font
+from stroke_segments import StrokeSegments
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor, Color
 from reportlab.pdfbase import pdfmetrics
@@ -280,10 +281,13 @@ def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware
                     mask.polygon(moved(face),[moved(hole) for hole in holes])
             else:
                 for face in board_faces(p,d):mask.polygon(face)
+    strokes=StrokeSegments()
+    hardware_labels=[]
     for p in sorted(drawable,key=lambda p:center(p)[2]):
         fresh=p['id'] in new_ids or (p.get('kind')=='hardware' and p.get('host_panel_id') in new_ids);d=offset if fresh else [0,0,0]
         fitting=p.get('kind')=='hardware'
-        c.setStrokeColor(HARDWARE if fitting and (fresh or color_hardware) else BLUE if fresh else HexColor('#737b82'));c.setLineWidth(.20 if fitting else .25)
+        color=HARDWARE if fitting and (fresh or color_hardware) else BLUE if fresh else HexColor('#737b82')
+        width=.20 if fitting else .25
         is_profile=p.get('kind')=='profile_geometry'
         edge_mask=(profile_board_mask or mask) if is_profile else mask
         edges=profile_edges[p['id']] if is_profile else (p.get('edges') or box_edges(p))
@@ -291,9 +295,12 @@ def draw_scene(c,parts,new_id,offset,frame,all_parts,hardware=None,mark_hardware
             a=[a[i]+d[i] for i in range(3)];b=[b[i]+d[i] for i in range(3)]
             for aa,bb in edge_mask.segments(a,b) if edge_mask else [(a,b)]:
                 visible=surface_mask.segments(aa,bb) if surface_mask and surface_mask.faces else [(aa,bb)]
-                for start,end in visible:c.line(*pt(start),*pt(end))
+                for start,end in visible:strokes.add(pt(start),pt(end),color,width)
         if fitting and mark_hardware:
-            a=pt(center(p));c.setFillColor(HARDWARE);c.setFont('Body',7);c.drawString(a[0]+3,a[1]+3,p.get('label',''))
+            hardware_labels.append((pt(center(p)),p.get('label','')))
+    strokes.draw(c)
+    for a,label in hardware_labels:
+        c.setFillColor(HARDWARE);c.setFont('Body',7);c.drawString(a[0]+3,a[1]+3,label)
     for p in [p for p in parts if p['id'] in new_ids]:
         a=pt(center(p),offset);b=pt(center(p))
         if any(offset):
@@ -356,7 +363,7 @@ def write_pdf(report,output,plan,work_views=None,include_final=True,before_step=
                 draw_numbered_labels(c,shown,point,figure,color_for=panel_inventory_color)
                 draw_inventory_rows(c,batch,table_x,H-95,table_width,font_size=6 if inventory_only else 6.5)
                 c.showPage()
-            if mh and not inventory_only:
+            if mh and not inventory_only and '_assembly_xml_hardware' not in report:
                 by_article={}
                 for fitting in mh:
                     from hardware_labels import article_key
@@ -414,7 +421,20 @@ def main():
     def progress(message):
         if a.progress:print(message,file=sys.stderr,flush=True)
     progress('Citire date exportate din BAZIS...')
-    report=clean_report(json.loads(Path(a.input).read_text(encoding='utf-8-sig')));out=Path(a.output).resolve()
+    raw_report=json.loads(Path(a.input).read_text(encoding='utf-8-sig'))
+    commercial_xml=raw_report.pop('commercial_xml_base64',None)
+    report=clean_report(raw_report);out=Path(a.output).resolve()
+    if commercial_xml is not None:
+        import base64
+        from xml.etree import ElementTree
+        from native_xml import collect
+        tree=ElementTree.fromstring(base64.b64decode(commercial_xml,validate=True))
+        products=tree.findall('Изделие')
+        if tree.tag!='Проект' or len(products)!=1 or products[0].findtext('ТипОбъекта')!='Модель':
+            raise ValueError('Inventarul de feronerie cere XML-ul nativ al modelului complet.')
+        hardware_rows,_,_,_,_=collect(products[0])
+        report['_assembly_xml_hardware']=hardware_rows
+        progress(f'Inventar XML: {len(hardware_rows)} articole de feronerie.')
     from holes import add_hole_edges
     add_hole_edges(report)
     if out.suffix.lower()!='.pdf':raise ValueError('Destinația trebuie să fie PDF.')
@@ -430,6 +450,10 @@ def main():
         from hierarchical import write_hierarchical
         pages=write_hierarchical(report,out,plan,a.sample_module,progress=progress)
     else:pages=write_pdf(report,out,plan,progress=progress)
+    if report.get('_assembly_xml_hardware'):
+        from specification import insert_specification
+        inventory=dict(report,_native_xml={'hardware':report['_assembly_xml_hardware'],'profiles':[]})
+        pages+=insert_specification(inventory,out,plan,hardware_only=True)
     progress('Salvare raport de asamblare...')
     out.with_suffix('.assembly.json').write_text(json.dumps({'report':report,'plan':plan},ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({'ok':True,'panels':len(expected),'hardware':len(report.get('hardware',[])),'pages':pages,'pdf':str(out)},ensure_ascii=False))

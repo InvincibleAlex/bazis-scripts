@@ -276,7 +276,7 @@ def specification_rows(report):
 
 
 @measured('tabele_generale')
-def write_specification(report, output):
+def write_specification(report, output, *, hardware_only=False):
     register_body_font()
     size = A4; left = bottom = 10*mm; right = size[0]-10*mm; top = size[1]-10*mm
     framed=bool(report.get('_titleblock'))
@@ -310,13 +310,15 @@ def write_specification(report, output):
         ('Canturi', ['Nr.', 'Nume', 'Desemnare', 'Grosime'], [10, 70, 65, 18]),
         ('Feronerie', ['Nr.', 'Articol', 'Nume', 'Bucăți'], [10, 30, 105, 18]),
     ]
-    tables = specification_rows(report)
+    tables = ([], [], []) if hardware_only else specification_rows(report)
     if '_native_xml' in report:
         native = report['_native_xml']
         definitions[-1] = ('Feronerie', ['Nr.', 'Articol', 'Nume', 'Cantitate'], [10, 30, 105, 18])
         definitions.append(('Profile', ['Nr.', 'Articol', 'Nume', 'Lungime (mm)', 'Bucăți'], [10, 30, 79, 26, 18]))
         tables = (*tables[:2], native['hardware'], native['profiles'])
     for (heading, headers, weights), rows in zip(definitions, tables):
+        if hardware_only and heading != 'Feronerie':
+            continue
         if not rows: continue
         widths=[width*w/sum(weights) for w in weights]
         data = [[make_cell(cell, widths[i]-4) for i, cell in enumerate(row)]
@@ -363,9 +365,9 @@ def write_specification(report, output):
     return len(writer.pages)
 
 
-def insert_specification(report, output, plan):
+def insert_specification(report, output, plan, *, hardware_only=False):
     with tempfile.TemporaryDirectory(prefix='cote-spec-', dir=output.parent) as folder:
-        spec = Path(folder)/'spec.pdf'; count = write_specification(report, spec)
+        spec = Path(folder)/'spec.pdf'; count = write_specification(report, spec, hardware_only=hardware_only)
         original = PdfReader(output)
         writer = PdfWriter(); writer.add_page(original.pages[0]); writer.append(spec)
         for page in original.pages[1:]: writer.add_page(page)

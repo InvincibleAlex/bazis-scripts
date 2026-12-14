@@ -161,24 +161,27 @@ def prepare_native(payload, geometry, texture_root):
         prop=fields.get(key,{})
         return prop.get('value',default) if prop.get('state')=='available' else default
 
-    def planar_uv(triangle, fields, orientation, group_bounds):
+    def rotate_uv(uv, angle):
+        cosine,sine=np.cos(angle),np.sin(angle)
+        return uv@np.array([[cosine,sine],[-sine,cosine]])
+
+    def planar_uv(triangle, fields, panel_angle, group_bounds):
         normal=np.abs(np.cross(triangle[1]-triangle[0],triangle[2]-triangle[0]))
         axis=int(np.argmax(normal))
         axes=[i for i in range(3) if i!=axis]
-        if axis==2 and orientation==2:
-            axes.reverse()
         uv=triangle[:,axes]
         if group_bounds is not None:
             low,high=group_bounds
             span=high[axes]-low[axes]
             if np.any(span<=0):
                 return None
-            return (uv-low[axes])/span
+            normalized=(uv-low[axes])/span
+            return rotate_uv(normalized-.5,panel_angle)+.5
         pitch=[value(fields,key,1000) for key in ('TexSX','TexSY')]
         if any(not isinstance(n,(int,float)) or not np.isfinite(n) or n<=0 for n in pitch):
             return None
-        angle=np.radians(value(fields,'Angle',0))
-        uv=uv@np.array([[np.cos(angle),np.sin(angle)],[-np.sin(angle),np.cos(angle)]])
+        angle=np.radians(value(fields,'Angle',0))+panel_angle
+        uv=rotate_uv(uv,angle)
         return (uv+np.array([value(fields,'TexDX',0),value(fields,'TexDY',0)]))/pitch
 
     started=perf_counter()
@@ -206,6 +209,11 @@ def prepare_native(payload, geometry, texture_root):
         obj_fields=appearance.get('object',{})
         panel_mat=appearance.get('material',{}).get('fields',{})
         orientation=value(obj_fields,'TextureOrientation')
+        panel_angle=value(obj_fields,'TextureAngle')
+        if role!='panel':
+            panel_angle=0
+        elif not isinstance(panel_angle,(int,float)) or not np.isfinite(panel_angle):
+            panel_angle=np.pi/2 if orientation==1 else 0
         faces=obj.get('faces',[])
         local=mesh.get('local_triangles',[])
         attributes=mesh.get('triangle_attributes',[])
@@ -260,10 +268,10 @@ def prepare_native(payload, geometry, texture_root):
                         if (np.isfinite(candidate).all() and np.linalg.matrix_rank(candidate[1:]-candidate[0])==2
                                 and all(np.isfinite(p) and p>0 for p in pitch)):
                             # BAZIS exposes these coordinates in model units (mm).
-                            uv=candidate/pitch
+                            uv=rotate_uv(candidate,panel_angle)/pitch
                             mode='native_uv'
                     if uv is None:
-                        uv=planar_uv(np.array(local[i]),mat,orientation,group_bounds)
+                        uv=planar_uv(np.array(local[i]),mat,panel_angle,group_bounds)
                         if uv is not None and np.isfinite(uv).all():
                             mode='stretch_uv' if group_bounds is not None else 'planar_uv'
                         else:
