@@ -445,7 +445,9 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                     (False,.60,.13),(True,0,.20))
             for principal,gray,width in styles:
                 p=c.beginPath()
-                found=False
+                path_segments=0
+                c.setStrokeGray(gray)
+                c.setLineWidth(width*mm)
                 for (a,b),main in segments.items():
                     category=segments.styles[(a,b)] if sheet=='03' else main
                     if category==principal and (not visible_only or (a,b) in segments.visible):
@@ -453,10 +455,12 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
                         p.moveTo(x*mm,py(y))
                         x,y=to_page(b)
                         p.lineTo(x*mm,py(y))
-                        found=True
-                if found:
-                    c.setStrokeGray(gray)
-                    c.setLineWidth(width*mm)
+                        path_segments+=1
+                        if path_segments==512:
+                            c.drawPath(p)
+                            p=c.beginPath()
+                            path_segments=0
+                if path_segments:
                     c.drawPath(p)
             draw[key]={'scale_mm_per_mm':scale,'projected_bounds_mm':bounds,'segments':len(segments),
                        'principal':sum(segments.values()),'secondary':len(segments)-sum(segments.values()),
