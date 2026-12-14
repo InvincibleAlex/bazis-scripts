@@ -153,7 +153,7 @@ while (-not $done) {
                 Show-Loading
                 Clear-Loading
                 Write-ProgressLine '100% | Export confirmat.' -color Green
-                if ($env:PAIC_WF_KEEP_DIAGNOSTIC -eq '0') {
+                if ($env:PAIC_WF_KEEP_DIAGNOSTIC -ne '1') {
                     try { [IO.File]::Delete($job.output + '.wf.json') }
                     catch { Write-ProgressLine ('Diagnostic păstrat: ' + $_.Exception.Message) }
                 }

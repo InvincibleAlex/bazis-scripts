@@ -1,15 +1,12 @@
 'use strict';
-var fs=require('fs'), path=require('path'), cp=require('child_process');
+var path=require('path'), cp=require('child_process');
 
 module.exports=function(model, terminalPid){
     var scope={selectedOnly:false, cancelled:false};
     if(!model.SelectionCount) return scope;
-    var script=['watch_dialog.ps1','export_dialog_theme.ps1','select_scope.ps1'].map(function(name){
-        return fs.readFileSync(path.join(__dirname,name),'utf8');
-    }).join('\n');
-    var command='$terminalPid='+Number(terminalPid)+';\n'+script;
-    var answer=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',
-        Buffer.from(command,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true}).trim();
+    var environment=Object.assign({},process.env,{BAZIS_EXPORT_TERMINAL_PID:String(terminalPid)});
+    var answer=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass',
+        '-File',path.join(__dirname,'select_scope.ps1')],{encoding:'utf8',windowsHide:true,env:environment}).trim();
     scope.cancelled=answer!== 'Yes' && answer!=='No';
     scope.selectedOnly=answer==='Yes';
     if(scope.cancelled) return scope;

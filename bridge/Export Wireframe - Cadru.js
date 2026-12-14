@@ -383,7 +383,7 @@
     var withoutGeometry=[];
     var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
     // Retain ancestor assemblies for grouping and descend into selected assemblies.
-    var selectedBranches=new WeakSet();
+    var selectedBranches=new WeakSet(), xmlSelection=[];
     function containsSelection(obj, isRoot){
         if(!isRoot && obj.Selected===true){selectedBranches.add(obj);return true;}
         var kind=isRoot?'assembly':role(obj);
@@ -405,6 +405,8 @@
         var fallback=kind==='unclassified'?inspectUnclassified(obj,visible):null;
         if(fallback) kind=fallback.role;
         var item={id:String(objects.length+1),parent:next.parent,role:kind,visible:visible};
+        if(selectedOnly && next.parent!==null && !next.selectedParent && obj.Selected===true)
+            xmlSelection.push({name:String(obj.Name||''),designation:String(obj.Designation||''),role:kind});
         if(fallback){
             item.native_type_diagnostic=fallback.diagnostic;
             if(visible && kind==='unclassified') unclassified++;
@@ -557,15 +559,39 @@
     var persistent;
     try {
         if(visualArgs.length) {
-            if(typeof Action!=='undefined' && typeof Action.MakeXMLSpecification==='function' &&
-                !selectedOnly && Model.SelectionCount===0){
+            if(typeof Action!=='undefined' && typeof Action.MakeXMLSpecification==='function'){
                 try {
                     var xmlStart=Date.now();
                     progress('Se genereaz\u0103 XML-ul (feronerie \u0219i profile din tot modelul)','F1');
                     // A saved-file hash does not identify unsaved edits in the live model.
-                    Action.MakeXMLSpecification(specification);
+                    var selected=[];
+                    if(Model.SelectionCount>0){
+                        var scan=[Model], scanned=new WeakSet();
+                        while(scan.length){
+                            var object=scan.pop();
+                            if(!object || scanned.has(object)) continue;
+                            scanned.add(object);
+                            if(object!==Model && object.Selected===true) selected.push(object);
+                            var count=object.Count;
+                            if(Number.isInteger(count) && count>0 && count<=100000){
+                                var children=object.Objects||object;
+                                for(var index=0;index<count;index++) scan.push(children[index]);
+                            }
+                        }
+                        if(selected.length!==Model.SelectionCount) throw Error('Selectia nativa nu a putut fi confirmata.');
+                    }
+                    try {
+                        selected.forEach(function(object){object.Selected=false;});
+                        if(Model.SelectionCount!==0) throw Error('Selectia nativa nu a putut fi golita pentru XML.');
+                        Action.MakeXMLSpecification(specification);
+                        if(Model!==modelAtStart || Model.SelectionCount!==0)
+                            throw Error('Contextul specificatiei native s-a schimbat.');
+                    } finally {
+                        selected.forEach(function(object){object.Selected=true;});
+                    }
+                    if(selectedOnly) payload.commercial_xml_selection=xmlSelection;
                     var xml=fs.readFileSync(specification);
-                    if(!xml.length || Model!==modelAtStart || Model.SelectionCount!==0)
+                    if(!xml.length || Model!==modelAtStart || Model.SelectionCount!==selected.length)
                         throw Error('Contextul specifica\u021biei native nu a fost confirmat.');
                     payload.commercial_xml_sha256=crypto.createHash('sha256').update(xml).digest('hex');
                     payload.native_timings_ms.commercial_xml=Date.now()-xmlStart;
@@ -573,17 +599,10 @@
                     progress('XML generat \u00een '+((Date.now()-xmlStart)/1000).toFixed(2)+' s ('+
                         Math.round(xml.length/1024)+' KB)','F1');
                 } catch(error){
-                    payload.commercial_xml_error=String(error.message||error);
-                    progress('XML-ul nu a putut fi generat: '+payload.commercial_xml_error+
-                        ' Continui f\u0103r\u0103 cantit\u0103\u021bile din XML.','F1');
+                    throw Error('F1: specificatia comerciala nu a putut fi confirmata. '+String(error.message||error));
                 }
             } else {
-                payload.commercial_xml_error='Specifica\u021bie nativ\u0103 indisponibil\u0103 sau selec\u021bie activ\u0103.';
-                progress('XML s\u0103rit: '+
-                    (typeof Action==='undefined' || typeof Action.MakeXMLSpecification!=='function' ?
-                        'BAZIS-ul acesta nu poate exporta XML.' :
-                        'ai '+Model.SelectionCount+' obiecte selectate, deselecteaz\u0103 tot ca s\u0103 ai cantit\u0103\u021bile.')+
-                    ' Continui f\u0103r\u0103 cantit\u0103\u021bile din XML.','F1');
+                throw Error('F1: exportul XML nativ nu este disponibil in aceasta versiune BAZIS.');
             }
             var local=process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData','Local');
             var cacheKey=crypto.createHash('sha256').update(textures.toLowerCase()).digest('hex').slice(0,20);

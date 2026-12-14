@@ -193,20 +193,28 @@ def main():
             xml=a.commercial_xml.read_bytes()
             if sha256(xml).hexdigest()!=payload['commercial_xml_sha256']:
                 raise ValueError('Amprenta specificației comerciale native diferă de captură.')
-            progress('Se citește XML-ul (feronerie și profile, cu cantitățile pe corpuri)','F01')
-            try:
-                progress('Se caută pozele feroneriei în baza BAZIS','F01')
-                lookup_start=perf_counter()
-                thumbnails=read_hardware_textures(xml)
-                progress(f'{len(thumbnails)} poze găsite în baza BAZIS ({perf_counter()-lookup_start:.2f} s)','F01')
-            except Exception:
-                progress('Pozele din baza BAZIS nu au putut fi citite','F01')
-                thumbnails={}
-            evidence=apply_commercial_specification(evidence,xml,payload['commercial_xml_sha256'],
-                                                    thumbnails=thumbnails)
-            for line in commercial_summary(evidence):
-                progress(line,'F01')
-            hide_hardware_connectors(evidence,xml)
+            xml_hash=payload['commercial_xml_sha256']
+            if source.get('scope')=='selection':
+                from wf.articles import restrict_commercial_xml
+                xml=restrict_commercial_xml(xml,payload.get('commercial_xml_selection'))
+                xml_hash=sha256(xml).hexdigest()
+                progress('XML filtrat după modulele selectate','F01')
+            if xml is not None:
+                progress('Se citește XML-ul (feronerie și profile, cu cantitățile pe corpuri)','F01')
+                try:
+                    progress('Se caută pozele feroneriei în baza BAZIS','F01')
+                    lookup_start=perf_counter()
+                    thumbnails=read_hardware_textures(xml)
+                    progress(f'{len(thumbnails)} poze găsite în baza BAZIS ({perf_counter()-lookup_start:.2f} s)','F01')
+                except Exception:
+                    progress('Pozele din baza BAZIS nu au putut fi citite','F01')
+                    thumbnails={}
+                scoped=source.get('scope')=='selection'
+                evidence=apply_commercial_specification(evidence,xml,xml_hash,thumbnails=thumbnails,scoped=scoped, all_hardware=True)
+                for line in commercial_summary(evidence):
+                    progress(line,'F01')
+                if evidence['commercial_reconciliation']['incomplete_xml']:
+                    raise ValueError('F01: XML-ul conține articole de feronerie fără date comerciale complete.')
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
             if source.get('scope') == 'selection':

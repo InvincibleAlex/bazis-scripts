@@ -252,7 +252,7 @@
    fs.readdirSync(directory).forEach(function(entry){
     var name=entry.toLowerCase();
     if(name.slice(0,prefix.length)!==prefix)return;
-    var suffix=/^([0-9]+)\.(?:pdf|xml)$/.exec(name.slice(prefix.length));
+    var suffix=/^([0-9]+)(?: - selectie)?\.(?:pdf|xml)$/.exec(name.slice(prefix.length));
     if(!suffix)return;
     try{if(!fs.statSync(path.join(directory,entry)).isFile())return;}
     catch(e){if(e.code==='ENOENT')return;throw e;}
@@ -260,7 +260,7 @@
     if(!Number.isSafeInteger(index)||index===Number.MAX_SAFE_INTEGER)throw Error('Index PDF prea mare: '+entry.name);
     max=Math.max(max,index);
    });
-   return baseName+' '+(max+1)+'.pdf';
+   return baseName+' '+(max+1)+(scope.selectedOnly?' - selectie':'')+'.pdf';
   }
   function checkPdfPath(file){
    var name=path.basename(file);

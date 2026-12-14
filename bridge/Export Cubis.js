@@ -171,6 +171,16 @@
         }
         var scope=require(path.resolve(commonRoot,'..','Export Cote','tools','assembly','export_scope.js'))(Model,terminalPid);
         if(scope.cancelled){fs.writeFileSync(exportState,'cancelled','utf8');return;}
+        var formatDialog=path.resolve(commonRoot,'..','Export Cote','tools','assembly','select_scope.ps1');
+        var formatEnv=Object.assign({},process.env,{
+            BAZIS_EXPORT_TERMINAL_PID:terminalPid, BAZIS_EXPORT_TABLE_FORMATS:'1'
+        });
+        var chosen=require('child_process').execFileSync('powershell.exe',['-NoProfile','-STA',
+            '-ExecutionPolicy','Bypass','-File',formatDialog],{encoding:'utf8',windowsHide:true,env:formatEnv}).trim();
+        if(!chosen){fs.writeFileSync(exportState,'cancelled','utf8');return;}
+        var formats=chosen.split(',');
+        if(formats.some(function(kind){return ['Cubis','Komodo','Holver'].indexOf(kind)===-1;}))
+            throw Error('Formate de export invalide.');
         var rows = [], seen = new WeakSet(), stack = [{o:Model, parent:''}], visited = 0;
         while (stack.length) {
             var item = stack.pop(), o = item.o;
@@ -299,11 +309,12 @@
             (modelFile ? path.basename(modelFile, path.extname(modelFile)) : 'Placi');
         // Inlocuieste numai caracterele interzise in numele de fisier Windows.
         exportName = exportName.replace(/[<>:"\/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Placi';
+        var selectionSuffix=scope.selectedOnly?' - selectie':'';
         var base = path.join(folder, exportName);
         // Successful runs remove diagnostics, so check the Excel outputs too.
         function exportBaseExists(candidate) {
             if (fs.existsSync(candidate+'.csv') || fs.existsSync(candidate+'.json')) return true;
-            return ['Cubis','Komodo','Holver'].some(function(kind){return fs.existsSync(candidate+' '+kind+'.xlsx');});
+            return ['Cubis','Komodo','Holver'].some(function(kind){return fs.existsSync(candidate+' '+kind+selectionSuffix+'.xlsx');});
         }
         if (exportBaseExists(base)) {
             base = path.join(folder, exportName + '_' + stamp + '_' + process.pid);
@@ -363,14 +374,14 @@
         fs.writeFileSync(base + '.csv', '\uFEFF' + lines.join('\r\n') + '\r\n', {encoding:'utf8', flag:'wx'});
         exportStatus('CSV salvat. Incep generarea tabelelor Excel.');
         var cubisMessage='', cubisSucceeded=true;
-        ['Cubis','Komodo','Holver'].forEach(function(kind){
+        formats.forEach(function(kind){
             exportStatus(kind+': generare Excel...');
             try {
                 if(!readerConfig || !readerConfig.node || !readerConfig.cubis_script)
                     throw Error('Lipseste pachetul comun Export Tabele de langa script.');
                 var helper=kind==='Cubis'?readerConfig.cubis_script:
                     path.join(path.dirname(readerConfig.cubis_script),'export_'+kind.toLowerCase()+'.mjs');
-                var destination=base+' '+kind+'.xlsx';
+                var destination=base+' '+kind+selectionSuffix+'.xlsx';
                 var raw=require('child_process').execFileSync(readerConfig.node,
                     [helper,base+'.json',destination,readerConfig.python],
                     {encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']});
@@ -420,7 +431,7 @@
         } catch (_) { folderOpenError = '\nFolderul nu a putut fi deschis automat.'; }
         exportStatus('Folder rezultate: '+folder);
         fs.writeFileSync(exportState,cubisSucceeded?'done':'error','utf8');
-        alert((cubisSucceeded ? 'EXPORT CUBIS + KOMODO + HOLVER REUSIT\n\n' : 'EXPORT CU PROBLEME\n\n')+
+        alert((cubisSucceeded ? 'EXPORT '+formats.join(' + ').toUpperCase()+' REUSIT\n\n' : 'EXPORT CU PROBLEME\n\n')+
             cubisMessage+(diagnosticMessage?'\n\n'+diagnosticMessage:'')+
             (rows.length ? '' : '\nNu s-au gasit placi cu dimensiuni accesibile in acest context.')+folderOpenError);
     } catch (e) {

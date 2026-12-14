@@ -7,3 +7,8 @@
   - Grupăm în acest tab setările aferente conținutului și spațierilor, cu previzualizare care reflectă exportul PDF.
   - Salvăm și încărcăm aceste setări împreună cu șablonul, pentru o experiență uniformă în același editor.
   - Păstrăm ca implicit logica actuală de așezare; reglajele noi nu trebuie să o schimbe fără intervenția utilizatorului. La ieșire, compoziția landscape se rotește ca bloc 90° antiorar, iar cartușul rămâne drept pe foaia portret.
+
+- [ ] **Traducere și revizuire a prezentării publice în engleză.**
+  - Traducem integral pagina de prezentare, README-ul și textele publice asociate, inclusiv instrucțiunile de instalare și utilizare.
+  - Scurtăm pasajele repetitive și rescriem formulările rigide. Folosim engleză firească, cu explicații directe și termeni consecvenți.
+  - Verificăm exemplele și linkurile după editare.

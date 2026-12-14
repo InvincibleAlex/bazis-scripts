@@ -234,7 +234,37 @@ def hide_connectors(evidence, groups, rules):
     return hidden
 
 
-def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=None):
+def restrict_commercial_xml(data, selection):
+    """Keep only uniquely identified native blocks, using their XML subtrees."""
+    root=ET.fromstring(data)
+    products=root.findall('Изделие')
+    if len(products)!=1 or not selection:
+        raise ValueError('Selecția nu poate fi identificată în XML.')
+    product=products[0]
+    children=product.find('СписокЭлементов')
+    if children is None:
+        raise ValueError('XML-ul nu conține ierarhia modelului.')
+    blocks=product.findall('.//СписокЭлементов/*')
+    matches=[]
+    for item in selection:
+        name=item['name'].strip()
+        mark=item['designation'].strip()
+        candidates=[node for node in blocks if node.findtext('ТипОбъекта')=='Блок'
+                    and node.findtext('Обозначение','').strip()==mark
+                    and node.findtext('Наименование','').strip()==name]
+        if (item['role']!='assembly' or not mark or not name or len(candidates)!=1
+                or candidates[0].findtext('Количество','1').strip()!='1'
+                or candidates[0] in matches):
+            raise ValueError(f'Modulul {name!r} ({mark}) nu are o asociere unică în XML.')
+        matches.append(candidates[0])
+    product.remove(children)
+    for material in product.findall('ОсновнойМатериал'):
+        product.remove(material)
+    ET.SubElement(product,'СписокЭлементов').extend(matches)
+    return ET.tostring(root, encoding='utf-8')
+
+
+def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=None, scoped=False, all_hardware=False):
     """Apply the same M3, unit and hierarchical quantity contract as Export Cote."""
     if sha256(data).hexdigest()!=expected_hash:
         raise ValueError('Amprenta specificației comerciale native diferă de captură.')
@@ -273,7 +303,7 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
                     profiles[code,name]+=count
             elif value('Класс')=='M3':
                 name,code,unit=value('Наименование'),value('Код'),value('ЕдИзм')
-                if name and unit in ('buc.','set') and value('Количество'):
+                if name and (bool(unit) if all_hardware else unit in ('buc.','set')) and value('Количество'):
                     key=code,name,unit,value('SyncID') or value('ID')
                     totals[key]+=multiplier*number(value('Количество'))
                     material_ids[key].add(value('ID'))
@@ -312,7 +342,11 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
                      for k,refs in native.items() if k not in identities],
         xml_only=[dict(code=r['code'],name=r['name']) for r in confirmed if not r['native_refs']],
         incomplete_xml=unspecified)
-    evidence['rows']=[r for r in evidence['rows'] if r['section']!='hardware']+confirmed
+    if scoped:
+        for row in confirmed:
+            row['selected_xml_quantity']=True
+    evidence['rows']=[r for r in evidence['rows'] if r['section']!='hardware' or
+                      (scoped and (r['code'],r['name']) not in identities)]+confirmed
     native_profiles=defaultdict(list)
     for row in evidence['rows']:
         if row['kind']=='profile_material':
@@ -448,6 +482,7 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
         sections[section].append(dict(name=name,code=code,thickness=size,kind=kind,
             manufacturers=sorted({r['manufacturer'] for r in rows if r.get('manufacturer')}),
             quantities=[dict(value=r['quantity'],unit=r['unit']) for r in rows if 'quantity' in r],
+            selected_xml_quantities=[(r['quantity'],r['unit']) for r in rows if r.get('selected_xml_quantity')],
             selected_piece_count=sum(bool(r.get('selected_component')) for r in rows),
             profile_instances=[dict(uid=r['uid'],Thickness=r.get('native_thickness'),
                                     GetRealLength=r.get('native_length')) for r in rows if
