@@ -1,4 +1,7 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
+. $env:PAIC_WF_THEME
+$terminalPid = [int]$env:PAIC_WF_TERMINAL_PID
+$hasSelection = $env:PAIC_WF_HAS_SELECTION -eq '1'
 $log = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PAIC_WF_LOG64))
 function Trace-Startup($step) {
     try { [IO.File]::AppendAllText($log, ([DateTime]::UtcNow.ToString('o') + ' PS ' + $step + "`r`n")) }
@@ -16,36 +19,53 @@ function Send-Result($json) {
     [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
     Stop-Now
 }Trace-Startup 'intrare PowerShell'
-Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace BazisExport -Name DialogLifetime -MemberDefinition '
+public static void Watch(int pid) {
+    System.Diagnostics.Process terminal;
+    try { terminal = System.Diagnostics.Process.GetProcessById(pid); }
+    catch (System.ArgumentException) { System.Environment.Exit(0); return; }
+    System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+        using (terminal) { terminal.WaitForExit(); }
+        System.Environment.Exit(0);
+    });
+}'
+[BazisExport.DialogLifetime]::Watch($terminalPid)
 Trace-Startup 'WinForms încărcat'
 $filename = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PAIC_WF_MODEL64))
+$owner = New-Object Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $true
+$owner.Text = 'Export Wireframe - selectie'
+$owner.StartPosition = 'CenterScreen'
+$owner.Opacity = 0
+$owner.Show()
+$owner.Activate()
 if ($env:PAIC_WF_PICTURE_ONLY -eq '1') {
     $picker = New-Object Windows.Forms.OpenFileDialog
     try {
         $picker.Title = 'Alege imaginea exportată din BAZIS sau anulează documentul'
         $picker.Filter = 'Imagine BAZIS (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg'
         $picker.InitialDirectory = [IO.Path]::GetDirectoryName($filename)
-        if ($picker.ShowDialog() -eq 'OK') {
+        if ($picker.ShowDialog($owner) -eq 'OK') {
             Send-Result (@{ picture = $picker.FileName } | ConvertTo-Json -Compress)
         }
         Stop-Now
     } finally { $picker.Dispose() }
 }
-$form = New-Object Windows.Forms.Form
-$form.Text = 'Export Wireframe / Cadru'
-$form.ClientSize = New-Object Drawing.Size(465, 175)
-$form.StartPosition = 'CenterScreen'
-$form.FormBorderStyle = 'FixedDialog'
-$form.MaximizeBox = $false
-$form.MinimizeBox = $false
-$form.TopMost = $true
+$selectedOnly = $false
+if ($hasSelection) {
+    $scope = Show-ExportScope $owner
+    if ($scope -eq 'Cancel') { Stop-Now }
+    $selectedOnly = $scope -eq 'Yes'
+}
+$form = New-ExportDialog 'Export Wireframe / Cadru' 565 230
 $choices = [ordered]@{
     F01 = 'F01 — Ansamblu mobilier / Specificație generală'
     F02 = 'F02 — Ansamblu mobilier / Materialitate'
     F03 = 'F03 — Ansamblu mobilier / Geometrie și încadrare'
 }
 $state = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PAIC/Wireframe/sheets.json'
-$previous = @('01','03')
+$previous = @('01','02','03')
 try {
     if ([IO.File]::Exists($state)) {
         $saved = @(ConvertFrom-Json ([IO.File]::ReadAllText($state)))
@@ -55,19 +75,21 @@ try {
     }
 } catch { Trace-Startup 'preferință foi ilizibilă' }
 $buttons = @{}
-$top = 13
+$top = 20
 foreach ($key in $choices.Keys) {
     $choice = New-Object Windows.Forms.CheckBox
-    $choice.SetBounds(14, $top, 430, 26)
+    $choice.SetBounds(24, $top, 517, 36)
+    Set-ExportToggleStyle $choice
     $choice.Text = $choices[$key]
     $choice.Checked = $choice.Enabled -and ($key.Substring(1) -in $previous)
     $form.Controls.Add($choice)
     $buttons[$key] = $choice
-    $top += 31
+    $top += 47
 }
 $continue = New-Object Windows.Forms.Button
 $continue.Text = 'Continuă'
-$continue.SetBounds(253, 125, 94, 29)
+$continue.SetBounds(273, 164, 128, 42)
+Set-ExportButtonStyle $continue $true
 $continue.DialogResult = 'OK'
 $form.Controls.Add($continue)
 $form.AcceptButton = $continue
@@ -78,17 +100,13 @@ $buttons['F03'].Add_CheckedChanged($refresh)
 & $refresh
 $cancel = New-Object Windows.Forms.Button
 $cancel.Text = 'Anulează'
-$cancel.SetBounds(354, 125, 94, 29)
+$cancel.SetBounds(413, 164, 128, 42)
+Set-ExportButtonStyle $cancel $false
 $cancel.DialogResult = 'Cancel'
 $form.Controls.Add($cancel)
 $form.CancelButton = $cancel
-$owner = New-Object Windows.Forms.Form
-$owner.TopMost = $true
-$owner.ShowInTaskbar = $false
-$owner.Opacity = 0
 try {
     Trace-Startup 'afișare fereastră proprietar'
-    $owner.Show()
     Trace-Startup 'afișare selecție foi'
     $answer = $form.ShowDialog($owner)
     Trace-Startup ('selecție foi: ' + $answer)
@@ -122,7 +140,7 @@ try {
             finally {
                 if ($temporary) { try { [IO.File]::Delete($temporary) } catch {} }
             }
-            Send-Result (@{ sheets = $sheets; output = $save.FileName } | ConvertTo-Json -Compress)
+            Send-Result (@{ sheets = $sheets; output = $save.FileName; selected_only = $selectedOnly } | ConvertTo-Json -Compress)
         }
     } finally {
         $save.Dispose()

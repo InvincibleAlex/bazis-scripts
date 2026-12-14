@@ -171,20 +171,23 @@
   function pad(n){return ('0'+n).slice(-2);}
   var stamp=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate())+' '+pad(now.getHours())+'-'+pad(now.getMinutes())+'-'+pad(now.getSeconds());
   var suggested='Previzualizare montaj - '+stamp+'.pdf';
-  var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Salveaza instructiunile de asamblare'; $d.Filter='PDF (*.pdf)|*.pdf'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(suggested,'utf8').toString('base64')+"')); $d.OverwritePrompt=$true; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$false; $owner.Opacity=0; $owner.Show(); if($d.ShowDialog($owner) -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))}; $d.Dispose(); $owner.Dispose()";
+  var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Salveaza instructiunile de asamblare'; $d.Filter='PDF (*.pdf)|*.pdf'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(suggested,'utf8').toString('base64')+"')); $d.OverwritePrompt=$true; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$true; $owner.Text='Export Asamblare - alegere PDF'; $owner.StartPosition='CenterScreen'; $owner.Opacity=0; $owner.Show(); $owner.Activate(); if($d.ShowDialog($owner) -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))}; $d.Dispose(); $owner.Dispose()";
   var input=path.join(os.tmpdir(),'bazis-assembly-'+process.pid+'-'+Date.now()+'.json');
   var job=input+'.job',consoleHelper=path.join(path.dirname(helper),'assembly_console.py');
   if(!fs.existsSync(consoleHelper))throw Error('Lipseste consola: '+consoleHelper);
   jobLog=job+'.log';jobState=job+'.state';fs.writeFileSync(jobLog,'EXPORT ASAMBLARE\nPornire script. Se asteapta alegerea fisierului PDF...\n','utf8');
   function psValue(value){return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(value,'utf8').toString('base64')+"'))";}
-  var terminal="$Host.UI.RawUI.WindowTitle='BAZIS - Export asamblare'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host 'Pornire export BAZIS...'; & ("+psValue(cfg.python)+") '-u' ("+psValue(consoleHelper)+") '--job' ("+psValue(job)+") '--input' ("+psValue(input)+"); Write-Host ''; Write-Host 'Apasa Enter sau orice alta tasta pentru inchidere.' -ForegroundColor Cyan; while([Console]::KeyAvailable){[void][Console]::ReadKey($true)}; [void][Console]::ReadKey($true)";
+  var terminal="$Host.UI.RawUI.WindowTitle='BAZIS - Export asamblare'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host 'Pornire export BAZIS...'; & ("+psValue(cfg.python)+") '-u' ("+psValue(consoleHelper)+") '--job' ("+psValue(job)+") '--input' ("+psValue(input)+"); $cancelled="+psValue(job+'.cancelled')+"; if(Test-Path -LiteralPath $cancelled){Remove-Item -LiteralPath $cancelled; return}; Write-Host ''; Write-Host 'Apasa Enter sau orice alta tasta pentru inchidere.' -ForegroundColor Cyan; while([Console]::KeyAvailable){[void][Console]::ReadKey($true)}; [void][Console]::ReadKey($true)";
   var encoded=Buffer.from(terminal,'utf16le').toString('base64');
-  var launch="$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-EncodedCommand','"+encoded+"') -WindowStyle Normal; $ack="+psValue(job+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit. Citirea modelului nu a inceput.'}";
+  var launch="$ErrorActionPreference='Stop'; $terminalProcess=Start-Process -PassThru -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-EncodedCommand','"+encoded+"') -WindowStyle Normal; [IO.File]::WriteAllText(("+psValue(job+'.terminal-pid')+"), [string]$terminalProcess.Id); $ack="+psValue(job+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit. Citirea modelului nu a inceput.'}";
   // No inherited stdout/stderr pipes: the visible terminal outlives this
   // launcher. Waiting for its pipe EOF would keep BAZIS blocked indefinitely.
   cp.execFileSync('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(launch,'utf16le').toString('base64')],{stdio:'ignore',windowsHide:true,timeout:15000});
-  var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{encoding:'utf8',timeout:600000,windowsHide:true}).trim();
-  if(!raw){progress('Export anulat din dialogul de salvare.');fs.writeFileSync(jobState,'cancelled','utf8');return;}
+        var terminalPid=Number(fs.readFileSync(job+'.terminal-pid','utf8')); fs.unlinkSync(job+'.terminal-pid');
+  var scope=typeof Model!=='undefined' && Model.SelectionCount ? require(path.resolve(path.dirname(helper),'export_scope.js'))(Model,terminalPid) : {};
+  if(scope.cancelled){fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
+  var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',Buffer.from('$terminalPid='+terminalPid+';\n'+fs.readFileSync(path.join(path.dirname(helper),'watch_dialog.ps1'),'utf8')+'\n'+ps,'utf16le').toString('base64')],{encoding:'utf8',timeout:600000,windowsHide:true}).trim();
+  if(!raw){progress('Export anulat din dialogul de salvare.');fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
   var destination=Buffer.from(raw,'base64').toString('utf8');
   fs.writeFileSync(job+'.output',destination,'utf8');
   if(typeof Model==='undefined'||!Model)throw Error('Deschideti un model.');
@@ -192,36 +195,53 @@
   progress('Citire model: '+filename);
   var modelAtStart=Model;
   var assemblyXmlPath=input+'.xml';
-  var xmlExporter=path.join(packageRoot,'Export XML.js');
+  var xmlExporter=path.resolve(packageRoot,'Export XML.js');
   if(!fs.existsSync(xmlExporter)&&typeof __dirname==='string')
-   xmlExporter=path.join(__dirname,'Export XML.js');
-  if(Model.SelectionCount)throw Error('Deselectati obiectele pentru inventarul XML al modelului complet.');
+   xmlExporter=path.resolve(__dirname,'Export XML.js');
+  if(!fs.existsSync(xmlExporter))xmlExporter="\\\\RG\\Bazis\\Scripts\\Export Cote\\Export XML.js";
+  var selectionCount=Model.SelectionCount;
+  if(!scope.selectedOnly){
   progress('Generare XML nativ pentru inventarul de feronerie...');
   var assemblyXml;
   try{
-   require(xmlExporter)(Action,assemblyXmlPath);
+   var writeXml=function(){require(xmlExporter)(Action,assemblyXmlPath);};
+   if(scope.wholeXml) scope.wholeXml(writeXml); else writeXml();
    assemblyXml=fs.readFileSync(assemblyXmlPath).toString('base64');
   }finally{
    if(fs.existsSync(assemblyXmlPath))fs.unlinkSync(assemblyXmlPath);
   }
-  if(Model!==modelAtStart||Model.SelectionCount)throw Error('Modelul sau selectia s-a schimbat in timpul exportului XML.');
+  }
+  if(Model!==modelAtStart||Model.SelectionCount!==selectionCount)throw Error('Modelul sau selectia s-a schimbat in timpul exportului XML.');
   var nodes=[],panels=[],hardware=[],panelRefs=[],articleByUid=Object.create(null),seen=new WeakSet(),stack=[{o:Model,parent:null,ancestors:[],hidden:false}],visited=0;
   function scanBatch(){
    try{
    if(Model!==modelAtStart)throw Error('Modelul a fost schimbat in timpul citirii. Reluati exportul.');
    var batchCount=0,batchStart=Date.now();
   while(stack.length&&batchCount++<20&&Date.now()-batchStart<60){
-   var item=stack.pop(),o=item.o;if(!o||seen.has(o))continue;seen.add(o);
+   var item=stack.pop(),o=item.o;if(!o||seen.has(o))continue;if(scope.selectedOnly && !scope.includes(o,item.selectedParent))continue;seen.add(o);
    if(++visited>100000)throw Error('Prea multe obiecte.');
    if(visited%100===0)progress('Citire: '+visited+' obiecte; '+panels.length+' placi; '+hardware.length+' articole de feronerie');
    var id='p'+visited,name=text(get(o,'Name')),hidden=item.hidden||get(o,'Visible')===false;
    var material=text(get(o,'MaterialName')).split('\r')[0],w=get(o,'ContourWidth'),h=get(o,'ContourHeight'),t=get(o,'Thickness');
-   var isPanel=positive(w)&&positive(h)&&positive(t),count=get(o,'Count');
+   var nativePanel=null;
+   try{
+    if(typeof objectTypeChecker!=='undefined'&&typeof objectTypeChecker.ObjectIsPanel==='function')
+     nativePanel=objectTypeChecker.ObjectIsPanel(o);
+   }catch(ignore){}
+   if(nativePanel===null){
+    var panelCast=get(o,'AsPanel');
+    if(panelCast&&typeof panelCast==='object')nativePanel=true;
+   }
+   var isPanel=nativePanel===true,count=get(o,'Count');
+   if(isPanel&&!(positive(w)&&positive(h)&&positive(t)))
+    throw Error('Dimensiuni native invalide pentru placa: '+name);
    // BAZIS Block.IsFastener() identifies composite fittings. They are atomic:
    // never recurse into panels used only to draw a purchased fitting.
    var composite=typeof get(o,'IsFastener')==='function'&&o.IsFastener()===true;
    var hole=/^(gaur|g\u0103ur|hole\b|linie de|caset\u0103 de)/i.test(name);
-   var article=!isPanel&&!hole&&(/\r\s*\S/.test(name)||(!count&&/surub|\u0219urub|diblu|balama|glisier|picior|clem|m\u00e2ner|maner|suport|t\u0103lpici|talpici/i.test(name)));
+   var nativeBlock=false;
+   try{nativeBlock=typeof objectTypeChecker!=='undefined'&&typeof objectTypeChecker.ObjectIsBlock==='function'&&objectTypeChecker.ObjectIsBlock(o)===true;}catch(ignore){}
+   var article=!isPanel&&!nativeBlock&&!hole&&(/\r\s*\S/.test(name)||(!count&&/surub|\u0219urub|diblu|balama|glisier|picior|clem|m\u00e2ner|maner|suport|t\u0103lpici|talpici/i.test(name)));
    if(composite||article){
     progress('Feronerie '+visited+': '+name.replace(/\r/g,' | ')+' - geometrie nativa');
     var b=validBounds(o),geometry=hardwareGeometry(o),connected=[];
@@ -240,7 +260,7 @@
    }
    nodes.push({id:id,parent:item.parent,name:name,designation:text(get(o,'Designation')),frame:objectFrame(o)});
    // Only furniture boards, excluding panels used to model fittings.
-   if(isPanel&&/\b(PAL|MDF|HDF|PFL|placaj|plywood)\b/i.test(material)){
+   if(isPanel){
     progress('Placa '+visited+': '+text(get(o,'Designation'))+' | '+name);
     var p={id:id,uid:get(o,'UID'),parent:item.parent,ancestors:item.ancestors,name:name,designation:text(get(o,'Designation')),material:material,width:w,height:h,thickness:t,frame:objectFrame(o),bounds:{min:vec(get(o,'GabMin')),max:vec(get(o,'GabMax'))},edges:[],warnings:[],machining:panelMachining(o)};
     var contour=get(o,'Contour'),n=get(contour,'Count'),objects=get(contour,'Objects');
@@ -292,10 +312,10 @@
     panelRefs.push({object:o,record:p});
    }
    var count=get(o,'Count');
-   if(typeof count==='number'&&count>=0&&count<=100000){var list=get(o,'Objects');for(var i=count-1;i>=0;i--)stack.push({o:get(list||o,i),parent:id,ancestors:item.ancestors.concat([id]),hidden:hidden});}
+   if(typeof count==='number'&&count>=0&&count<=100000){var list=get(o,'Objects');for(var i=count-1;i>=0;i--)stack.push({o:get(list||o,i),selectedParent:scope.selectedOnly && scope.inherits(o,item.selectedParent),parent:id,ancestors:item.ancestors.concat([id]),hidden:hidden});}
   }
   if(stack.length){timer=setTimeout(scanBatch,20);return;}
-  if(!panels.length)throw Error('Nu am gasit placi PAL/MDF/HDF/PFL/placaj.');
+  if(!panels.length)throw Error('Nu am gasit placi native BAZIS.');
   progress('Citire terminata: '+panels.length+' placi; '+hardware.length+' articole de feronerie');
   progress('Calcul nativ al gaurilor in BAZIS...');
   var drilling=calculatePanelHoles(panelRefs,articleByUid);
@@ -311,7 +331,7 @@
   if(!Action||typeof Action.Continue!=='function'||typeof Action.Finish!=='function'||typeof setTimeout!=='function')throw Error('Citirea pe loturi necesita Action.Continue/Finish si temporizator BAZIS.');
   Action.OnFinish=function(){
    if(timer!==null)clearTimeout(timer);
-   if(!nativeDone){nativeDone=true;progress('Citire oprita in BAZIS.');fs.writeFileSync(jobState,'cancelled','utf8');}
+   if(!nativeDone){nativeDone=true;progress('Citire oprita in BAZIS.');fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');}
   };
   Action.Continue();timer=setTimeout(scanBatch,20);
  }catch(e){

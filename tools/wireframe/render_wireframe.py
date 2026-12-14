@@ -209,7 +209,10 @@ def main():
             hide_hardware_connectors(evidence,xml)
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
-            progress('Fără XML: feroneria vine doar din model, fără cantități','F01')
+            if source.get('scope') == 'selection':
+                progress('Feroneria și numărul de piese sunt citite din obiectele selectate','F01')
+            else:
+                progress('Fără XML: feroneria vine doar din model, fără cantități','F01')
         if evidence is not None:
             from wf.bazis_thumbnails import read_edge_and_profile_textures
             try:

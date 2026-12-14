@@ -16,8 +16,8 @@
         function psText(value){return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(value,'utf8').toString('base64')+"'))";}
         var terminal="& ("+psText(consoleScript)+") -LogPath ("+psText(exportLog)+") -StatePath ("+psText(exportState)+")";
         var encoded=Buffer.from(terminal,'utf16le').toString('base64');
-        var launcher="$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -WindowStyle Normal -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','"+encoded+"'); $ack="+psText(exportState+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit.'}";
-        require('child_process').execFileSync('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(launcher,'utf16le').toString('base64')],{stdio:'ignore',windowsHide:true,timeout:15000});
+        var launcher="$ErrorActionPreference='Stop'; $terminalProcess=Start-Process -PassThru -FilePath 'powershell.exe' -WindowStyle Normal -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','"+encoded+"'); $ack="+psText(exportState+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit.'}; $terminalProcess.Id";
+        var terminalPid=require('child_process').execFileSync('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(launcher,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true,timeout:15000}).trim();
         exportStatus('Citire placi si dubluri din modelul BAZIS...');
         if (typeof Model === 'undefined' || !Model) throw new Error('Model nu este disponibil in acest context/eveniment.');
         function get(o, k) { try { return o[k]; } catch (_) { return undefined; } }
@@ -169,10 +169,13 @@
                 latime_mm:issues.length?null:Math.round((h-dy)*1000)/1000,
                 scadere_x_mm:dx,scadere_y_mm:dy,stare:issues.length?issues.join('; '):'OK - scadere cant conform regulii Cubis'};
         }
+        var scope=require(path.resolve(commonRoot,'..','Export Cote','tools','assembly','export_scope.js'))(Model,terminalPid);
+        if(scope.cancelled){fs.writeFileSync(exportState,'cancelled','utf8');return;}
         var rows = [], seen = new WeakSet(), stack = [{o:Model, parent:''}], visited = 0;
         while (stack.length) {
             var item = stack.pop(), o = item.o;
             if (!o || (typeof o !== 'object' && typeof o !== 'function') || seen.has(o)) continue;
+            if(scope.selectedOnly && !scope.includes(o,item.selectedParent)) continue;
             seen.add(o);
             if (++visited > 100000) throw new Error('Limita de 100000 obiecte depasita; exportul a fost oprit.');
             if(visited%100===0&&typeof exportStatus==='function')exportStatus('Citite '+visited+' obiecte; '+rows.length+' placi si dubluri');
@@ -215,7 +218,7 @@
             if (typeof n === 'number' && n >= 0 && n <= 100000) {
                 var children = get(o, 'Objects');
                 for (var i = Math.floor(n)-1; i >= 0; i--) {
-                    stack.push({o:get(children || o, i), parent:item.parent ? item.parent + ' / ' + name : name});
+                    stack.push({o:get(children || o, i), selectedParent:scope.selectedOnly && scope.inherits(o,item.selectedParent), parent:item.parent ? item.parent + ' / ' + name : name});
                 }
             }
         }
@@ -277,8 +280,16 @@
             }
         } catch (folderException) { folderError = String(folderException.message || folderException); }
         if (!folder) {
-            folder = system.askFolder('Folderul schitelor pentru tabelul placilor', '');
-            if (!folder) return;
+            var picked = require('child_process').execFileSync('powershell.exe', [
+                '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(commonRoot, 'pick_folder.ps1'),
+                '-TerminalPid', terminalPid, '-InitialDirectory', modelFile ? path.dirname(modelFile) : os.homedir()
+            ], {encoding:'utf8', windowsHide:true}).trim();
+            if (!picked) {
+                exportStatus('Export anulat la alegerea folderului.');
+                fs.writeFileSync(exportState, 'cancelled', 'utf8');
+                return;
+            }
+            folder = Buffer.from(picked, 'base64').toString('utf8');
             folderSource = 'selectat explicit de utilizator';
             drawingName = recentDrawing(folder, 600000);
         }

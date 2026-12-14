@@ -57,7 +57,7 @@ def normalize(raw, picture_only=False):
     require(isinstance(source, dict) and all(isinstance(source.get(k), str) and source[k]
             for k in ('identity', 'build', 'mode', 'configuration', 'scope', 'sha256')),
             'Proveniență incompletă')
-    require(source['scope'] == 'whole_model' and source['configuration'] in ('montaj','ofertare','necunoscută'),
+    require(source['scope'] in ('whole_model', 'selection') and source['configuration'] in ('montaj','ofertare','necunoscută'),
             'Scop sau configurație incompatibilă')
     require(len(source['sha256']) == 64 and all(c in '0123456789abcdef' for c in source['sha256']),
             'Amprentă de sursă invalidă')

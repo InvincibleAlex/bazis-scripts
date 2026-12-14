@@ -86,6 +86,8 @@ def measure_rows(section, rows, count, font, sizes, leading, style, full_visuals
         display=row.get('display') or {}
         lines=[(line,'name') for line in wrap(display.get('name') or row['name'],text_width,name_font,sizes["name"])]
         code=row['code'] or 'Cod indisponibil'
+        if section == 'hardware' and row.get('selected_piece_count'):
+            code += f" · {row['selected_piece_count']} buc."
         lines.extend((line,'code') for line in wrap(code,text_width,code_font,sizes["code"]))
         attrs=[display[k] for k in ('manufacturer','type','variant') if display.get(k)]
         if section!='hardware':

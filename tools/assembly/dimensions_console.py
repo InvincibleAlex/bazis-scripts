@@ -179,7 +179,7 @@ def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
             try:
                 result=run_renderer([sys.executable,'-u',str(Path(__file__).with_name('export_dimensions.py')),
                     '--input',str(source),'--output',str(output),'--progress','--no-overwrite','--performance',
-                    '--require-xml-receipt','--publication-id',attempt_id]+(['--no-paic-json'] if no_paic_json else []),console)
+                    '--publication-id',attempt_id]+([] if Path(str(job)+'.selection').is_file() else ['--require-xml-receipt'])+(['--no-paic-json'] if no_paic_json else []),console)
             except OSError:
                 result=None
             try:
@@ -240,7 +240,7 @@ def run(job, source, output=None, *, wait_seconds=1800, no_paic_json=False):
         console.stop()
         if success:
             files=[source,log,state,Path(str(job)+'.opened'),Path(str(job)+'.output'),diagnostic,
-                   Path(str(job)+'.xml-context'),Path(str(job)+'.xml-receipt'),native_timing]
+                   Path(str(job)+'.selection'),Path(str(job)+'.xml-context'),Path(str(job)+'.xml-receipt'),native_timing]
             for file in files:
                 try:file.unlink(missing_ok=True)
                 except OSError as error:console.write('Fisier auxiliar pastrat: '+str(file)+' | '+str(error))

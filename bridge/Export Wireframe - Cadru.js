@@ -9,7 +9,7 @@
     var native=typeof Model!=='undefined';
     var runId=process.pid+'-'+Date.now().toString(36)+'-'+crypto.randomBytes(8).toString('hex');
     var startupLog=path.join(os.tmpdir(),'PAIC-Wireframe-startup-'+runId+'.log');
-    var consoleStarted=false, handedOff=false, exportStart=0, sourceContract=null;
+    var terminalPid, consoleStarted=false, handedOff=false, exportStart=0, sourceContract=null;
     function progress(message, sheet) { trace('PROGRES '+(sheet||'General')+' | '+message); }
     function trace(step, reset) {
         if(!native) return;
@@ -65,14 +65,20 @@
     }
 
     function choose(filename, pictureMode) {
-        var script=fs.readFileSync(path.join(root,'select_export.ps1'),'utf8').replace(/^\uFEFF/,'');
-        var encoded=Buffer.from(filename,'utf8').toString('base64');
-        var log64=Buffer.from(startupLog,'utf8').toString('base64');
+        var theme=path.resolve(root,'..','assembly','export_dialog_theme.ps1');
+        if(!fs.existsSync(theme)) theme=path.resolve(root,'..','Export Cote','tools','assembly','export_dialog_theme.ps1');
+        var environment=Object.assign({},process.env,{
+            PAIC_WF_THEME:theme,
+            PAIC_WF_TERMINAL_PID:String(terminalPid),
+            PAIC_WF_HAS_SELECTION:Model.SelectionCount>0?'1':'0',
+            PAIC_WF_MODEL64:Buffer.from(filename,'utf8').toString('base64'),
+            PAIC_WF_LOG64:Buffer.from(startupLog,'utf8').toString('base64'),
+            PAIC_WF_PICTURE_ONLY:pictureMode||'0'
+        });
         trace('pornire PowerShell STA');
-        var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',
-            Buffer.from("$env:PAIC_WF_MODEL64='"+encoded+"';$env:PAIC_WF_LOG64='"+log64+"';$env:PAIC_WF_PICTURE_ONLY='"+(pictureMode||'0')+
-                        "';\n"+script,'utf16le').toString('base64')],
-            {encoding:'utf8',windowsHide:true,timeout:120000}).trim();
+        var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass',
+            '-File',path.join(root,'select_export.ps1')],
+            {encoding:'utf8',windowsHide:true,env:environment}).trim();
         trace(raw?'dialog confirmat':'dialog anulat');
         return raw ? JSON.parse(Buffer.from(raw,'base64').toString('utf8')) : null;
     }
@@ -106,20 +112,24 @@
         var log64=Buffer.from(startupLog,'utf8').toString('base64');
         var invoke="$env:PAIC_WF_LOG64='"+log64+"'; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+script64+"')); try { & ([ScriptBlock]::Create([IO.File]::ReadAllText($p))) } catch { $log=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PAIC_WF_LOG64)); [IO.File]::AppendAllText($log,('Console error: '+$_.Exception.Message+[Environment]::NewLine)); Write-Host $_ -ForegroundColor Red; Start-Sleep -Seconds 30 }";
         var command=Buffer.from(invoke,'utf16le').toString('base64');
-        var launch="$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' "+
-            "-ArgumentList @('-NoProfile','-EncodedCommand','"+command+"') -WindowStyle Normal";
+        var launch="$ErrorActionPreference='Stop'; $terminalProcess=Start-Process -PassThru -FilePath 'powershell.exe' "+
+            "-ArgumentList @('-NoProfile','-EncodedCommand','"+command+"') -WindowStyle Normal; [IO.File]::WriteAllText([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(startupLog+'.terminal-pid','utf8').toString('base64')+"')), [string]$terminalProcess.Id)";
         cp.execFileSync('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(launch,'utf16le').toString('base64')],
                         {stdio:'ignore',windowsHide:true,timeout:5000});
         consoleStarted=true;
+        terminalPid=Number(fs.readFileSync(startupLog+'.terminal-pid','utf8')); fs.unlinkSync(startupLog+'.terminal-pid');
     }
     filename=typeof ModelFilename==='string' ? ModelFilename : Action.ModelFilename;
     trace('referin\u021b\u0103 model citit\u0103');
     if(!filename || !fs.existsSync(filename)) throw Error('Deschide\u021bi un model salvat.');
     var modelAtStart=Model;
+    if(!audit){exportStart=Date.now();trace("DIALOG_OPEN");startConsole();progress("Alegerea foilor si a destinatiei PDF");}
     var startedDialog=Date.now();
     var selection=audit ? null : choose(filename);
+    if(!audit) trace("DIALOG_CLOSED");
     var dialogMs=Date.now()-startedDialog;
-    if(!audit && !selection) return;
+    if(!audit && !selection){trace('EXPORT_ANULAT');return;}
+    var selectedOnly=selection && selection.selected_only===true;
     output=selection && selection.output;
     var sheets=selection && selection.sheets;
     if(!Array.isArray(sheets) || !sheets.length || sheets.length>3 ||
@@ -134,7 +144,6 @@
             throw Error('Action.Finish indisponibil pentru exportul nativ.');
         exportStart=Date.now();
         progress('Ini\u021bializarea exportului');
-        startConsole();
         progress('Colectarea geometriei native');
     }
     trace('\u00eenc\u0103rcare modul suprafe\u021be');
@@ -373,8 +382,22 @@
     }
     var withoutGeometry=[];
     var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
+    // Retain ancestor assemblies for grouping and descend into selected assemblies.
+    var selectedBranches=new WeakSet();
+    function containsSelection(obj, isRoot){
+        if(!isRoot && obj.Selected===true){selectedBranches.add(obj);return true;}
+        var kind=isRoot?'assembly':role(obj);
+        if(kind!=='assembly' && !(kind==='hardware' && isProfileContainer(obj))) return false;
+        var list=obj.Objects||obj,count=obj.Count,found=false;
+        if(!Number.isInteger(count) || count<0 || count>100000) throw Error('Copii nativi inaccesibili.');
+        for(var i=0;i<count;i++) if(containsSelection(list[i],false)) found=true;
+        if(found) selectedBranches.add(obj);
+        return found;
+    }
+    if(selectedOnly && !containsSelection(Model,true)) throw Error('Selectia nu contine obiecte exportabile.');
     while(pending.length){
         var next=pending.pop(),obj=next.object;
+        if(selectedOnly && !next.selectedParent && !selectedBranches.has(obj)) continue;
         if(objects.length>=100000 || !obj) throw Error('Inventar nativ incomplet.');
         var kind=next.parent===null?'assembly':role(obj);
         if(kind==='hardware' && isProfileContainer(obj)) kind='assembly';
@@ -462,7 +485,7 @@
         if(kind==='assembly'){
             var list=obj.Objects||obj,count=obj.Count;
             if(!Number.isInteger(count) || count<0 || count>100000) throw Error('Copii nativi inaccesibili.');
-            for(var k=count-1;k>=0;k--) pending.push({object:list[k],parent:item.id,visible:item.visible});
+            for(var k=count-1;k>=0;k--) pending.push({object:list[k],parent:item.id,visible:item.visible,selectedParent:next.selectedParent || (next.parent!==null && obj.Selected===true)});
         }
     }
     var locked=typeof ModelFilename==='string'?ModelFilename:Action.ModelFilename;
@@ -487,7 +510,7 @@
             owner_save_to_picture:methodState(owner,'SaveToPicture'),invoked:false},
         native_timings_ms:{inventory_total:Date.now()-captureStart,surfaces:surfaceMs,appearance:appearanceMs,dialogs:dialogMs},
         source:{identity:filename,label:String(article && article.Name || path.basename(filename,path.extname(filename))),build:'BAZIS native / Node '+process.version,
-            mode:'native_validation_read_only',surface_contract:'paic.wireframe.surface/1',scope:'whole_model',configuration:'necunoscut\u0103',
+            mode:'native_validation_read_only',surface_contract:'paic.wireframe.surface/1',scope:selectedOnly?'selection':'whole_model',configuration:'necunoscut\u0103',
             sha256:modelHash,order:nativeOrder(article),
             fingerprint_kind:'saved_b3d_only'}};
     sourceContract=payload.source;
@@ -535,7 +558,7 @@
     try {
         if(visualArgs.length) {
             if(typeof Action!=='undefined' && typeof Action.MakeXMLSpecification==='function' &&
-                Model.SelectionCount===0){
+                !selectedOnly && Model.SelectionCount===0){
                 try {
                     var xmlStart=Date.now();
                     progress('Se genereaz\u0103 XML-ul (feronerie \u0219i profile din tot modelul)','F1');
