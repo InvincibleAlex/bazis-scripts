@@ -126,6 +126,9 @@ def from_capture(payload):
             if 'hardware_inventory' in obj:
                 inventory=obj['hardware_inventory']
                 components,issues=hardware_components(inventory,uid)
+                if payload.get('source', {}).get('scope') == 'selection':
+                    for component in components:
+                        component['selected_component'] = True
                 rows.extend(components)
                 hardware_trees.append(dict(uid=uid,inventory=inventory,issues=issues))
                 if issues or not components:
@@ -445,6 +448,7 @@ def catalog(evidence, texture_root, combine_panel_roles=False, library=None):
         sections[section].append(dict(name=name,code=code,thickness=size,kind=kind,
             manufacturers=sorted({r['manufacturer'] for r in rows if r.get('manufacturer')}),
             quantities=[dict(value=r['quantity'],unit=r['unit']) for r in rows if 'quantity' in r],
+            selected_piece_count=sum(bool(r.get('selected_component')) for r in rows),
             profile_instances=[dict(uid=r['uid'],Thickness=r.get('native_thickness'),
                                     GetRealLength=r.get('native_length')) for r in rows if
                                r['kind']=='profile_material' and r.get('uid')],

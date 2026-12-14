@@ -4,6 +4,7 @@ $Host.UI.RawUI.WindowTitle = 'BAZIS - Export Wireframe / Cadru'
 $log = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PAIC_WF_LOG64))
 $read = 0
 $done = $false
+$waitingForDialog = $false
 $activity = [Diagnostics.Stopwatch]::StartNew()
 $jobPath = $log + '.job.json'
 $worker = $null
@@ -89,6 +90,12 @@ while (-not $done) {
         $activity.Restart()
         if ($line -match '^(\S+) (?:JS|PY) PROGRES (.*)$') {
             Write-ProgressLine $Matches[2] $Matches[1]
+        } elseif ($line.EndsWith(' JS EXPORT_ANULAT')) {
+            return
+        } elseif ($line.EndsWith(' JS DIALOG_OPEN')) {
+            $waitingForDialog = $true
+        } elseif ($line.EndsWith(' JS DIALOG_CLOSED')) {
+            $waitingForDialog = $false
         } elseif ($line.EndsWith(' JS FLUX_TERMINAT')) {
             $done = $true
         }
@@ -157,11 +164,14 @@ while (-not $done) {
         $worker.Dispose()
         $done = $true
     }
-    if (!$done -and $activity.Elapsed.TotalMinutes -ge 16) {
+    if (!$done -and !$waitingForDialog -and $activity.Elapsed.TotalMinutes -ge 16) {
         Write-ProgressLine 'Limita de așteptare fără progres a expirat. Verifică jurnalul și destinația exportului.'
         break
     }
-    if (-not $done) { Show-Loading; Start-Sleep -Milliseconds 150 }
+    if (-not $done) {
+        if ($waitingForDialog) { Start-Sleep -Milliseconds 500 }
+        else { Show-Loading; Start-Sleep -Milliseconds 150 }
+    }
 }
 Clear-Loading
 Write-Host ''

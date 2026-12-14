@@ -46,7 +46,7 @@ def build(destination,runtime):
     (target/(tag+'._pth')).write_text(tag+'.zip\n.\nDLLs\nLib\nLib/site-packages\n../../tools/assembly\nimport site\n',encoding='utf-8')
     versions=copy_dependencies(target/'Lib'/'site-packages')
     source=Path(__file__).resolve().parents[1]/'assembly';helpers=destination/'tools'/'assembly';helpers.mkdir(parents=True,exist_ok=True)
-    files=helper_files(source)
+    files=helper_files(source)+[source/name for name in ("watch_dialog.ps1","select_scope.ps1","export_scope.js","export_dialog_theme.ps1")]
     for file in files:shutil.copy2(file,helpers/file.name)
     xml_export=Path(__file__).resolve().parents[2]/'bridge'/'Export XML.js'
     shutil.copy2(xml_export,destination/xml_export.name)

@@ -752,29 +752,53 @@ def write_sheets(report,output,progress=None):
                 colors.append(hole['color'])
             views.append({'back':back,'width':width,'height':height,'sides':side_entries,'envelope':envelope,'recesses':recesses,'rows':rows,'colors':colors,
                           'title':'Găuri - '+('Spate' if back else 'Față')+' [mm]'})
-        # Fit whole tables at their original font size; only the sheet/column flow can grow.
-        for attempt in range(30):
-            detail_positions=section_detail_positions(page_width,page_height,len(details))
-            tables_top=min((top-DETAIL_HEIGHT-PADDING for _,top in detail_positions),default=page_height-PADDING)
-            if tables_top<PADDING+180:page_height+=200;continue
-            measure=lambda rows,title:max(sum(content_column_widths(headers,rows,6.5,1e9)),pdfmetrics.stringWidth(title,'Body',8))
-            columns=flow_coordinate_tables([view for view in views if view['rows']],tables_top,PADDING,measure)
-            coordinate_width=sum(column['width'] for column in columns)+PADDING*max(0,len(columns)-1)
-            detail_width=min(2,len(details))*DETAIL_WIDTH+PADDING*max(0,min(2,len(details))-1)
-            sidebar_width=max(coordinate_width,detail_width)
-            sidebar_left=page_width-PADDING-sidebar_width
-            drawing_right=sidebar_left-PADDING if sidebar_width else page_width-PADDING
-            minimum_width=max(view['envelope']['margins']['left']+view['envelope']['margins']['right']+65 for view in views)
-            if drawing_right-PADDING<minimum_width:page_width+=100;continue
-            band_metrics=table_metrics(band_headers,band_rows,6,9,max(100,drawing_right-PADDING)) if band_rows else None
-            band_top=PADDING+(sum(band_metrics[2]) if band_metrics else 0)
-            drawing_bottom=band_top+20+PADDING if band_rows else PADDING
-            drawing_top=page_height-PADDING if framed else page_height-PADDING-20-PADDING
-            region=(PADDING,drawing_bottom,drawing_right,drawing_top)
-            minimum_height=sum(view['envelope']['margins']['top']+view['envelope']['margins']['bottom']+60 for view in views)+PADDING*(len(views)-1)
-            if region[3]-region[1]<minimum_height:page_height+=100;continue
-            placements=fit_view_regions(region,views);break
-        else:raise ValueError('Nu se poate așeza integral foaia de cote fără micșorarea textului')
+        candidates=[]
+        page_options=[(page_width,page_height)]
+        if not single:
+            page_options.append((page_height,page_width))
+        for candidate_width,candidate_height in page_options:
+            page_width,page_height=candidate_width,candidate_height
+            # Fit whole tables at their original font size; only the sheet/column flow can grow.
+            for attempt in range(30):
+                detail_positions=section_detail_positions(page_width,page_height,len(details))
+                tables_top=min((top-DETAIL_HEIGHT-PADDING for _,top in detail_positions),default=page_height-PADDING)
+                if tables_top<PADDING+180:page_height+=200;continue
+                measure=lambda rows,title:max(sum(content_column_widths(headers,rows,6.5,1e9)),pdfmetrics.stringWidth(title,'Body',8))
+                columns=flow_coordinate_tables([view for view in views if view['rows']],tables_top,PADDING,measure)
+                coordinate_width=sum(column['width'] for column in columns)+PADDING*max(0,len(columns)-1)
+                detail_width=min(2,len(details))*DETAIL_WIDTH+PADDING*max(0,min(2,len(details))-1)
+                sidebar_width=max(coordinate_width,detail_width)
+                sidebar_left=page_width-PADDING-sidebar_width
+                drawing_right=sidebar_left-PADDING if sidebar_width else page_width-PADDING
+                minimum_width=max(view['envelope']['margins']['left']+view['envelope']['margins']['right']+65 for view in views)
+                if drawing_right-PADDING<minimum_width:page_width+=100;continue
+                band_metrics=table_metrics(band_headers,band_rows,6,9,max(100,drawing_right-PADDING)) if band_rows else None
+                band_top=PADDING+(sum(band_metrics[2]) if band_metrics else 0)
+                drawing_bottom=band_top+20+PADDING if band_rows else PADDING
+                drawing_top=page_height-PADDING if framed else page_height-PADDING-20-PADDING
+                region=(PADDING,drawing_bottom,drawing_right,drawing_top)
+                minimum_height=sum(view['envelope']['margins']['top']+view['envelope']['margins']['bottom']+60 for view in views)+PADDING*(len(views)-1)
+                if region[3]-region[1]<minimum_height:page_height+=100;continue
+                placements=fit_view_regions(region,views);break
+            else:raise ValueError('Nu se poate așeza integral foaia de cote fără micșorarea textului')
+            physical_scale=placements[0]['scale']
+            if framed:
+                from titleblock import bindings,content_transform,layout
+                target=layout(report['_titleblock'],bindings(report,p))['bounds']
+                transform=content_transform(page_width,page_height,target)
+                physical_scale*=math.hypot(*transform.ctm[:2])
+            candidates.append((physical_scale,dict(
+                page_width=page_width,page_height=page_height,
+                placements=placements,columns=columns,coordinate_width=coordinate_width,
+                detail_positions=detail_positions,band_metrics=band_metrics,
+                band_top=band_top,drawing_right=drawing_right)))
+        _,chosen=max(candidates,key=lambda item:item[0])
+        page_width,page_height=chosen['page_width'],chosen['page_height']
+        placements,columns=chosen['placements'],chosen['columns']
+        coordinate_width=chosen['coordinate_width']
+        detail_positions=chosen['detail_positions']
+        band_metrics,band_top=chosen['band_metrics'],chosen['band_top']
+        drawing_right=chosen['drawing_right']
         c.setPageSize((page_width,page_height));c.section_labels_on_page={cut['section_label'] for cut in details}
         if progress:progress('Desen: Cotare placa '+str(p['label']))
         if not framed:

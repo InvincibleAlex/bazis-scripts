@@ -271,8 +271,8 @@
     throw Error('Calea PDF depaseste limita Windows a dialogului. Alegeti un director sau un nume mai scurt: '+file);
   }
   function choosePdf(directory,suggested,notice){
-   var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title="+psValue(notice||'Salveaza cotele placilor')+"; $d.Filter='PDF (*.pdf)|*.pdf'; $d.DefaultExt='pdf'; $d.InitialDirectory="+psValue(directory)+"; $d.FileName="+psValue(suggested)+"; $d.OverwritePrompt=$false; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$false; $owner.Opacity=0; $owner.Show(); try { $watch=[Diagnostics.Stopwatch]::StartNew(); $answer=$d.ShowDialog($owner); $watch.Stop(); $watch.ElapsedMilliseconds; if($answer -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))} } finally { $d.Dispose(); $owner.Dispose() }";
-   var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{encoding:'utf8',timeout:600000,windowsHide:true}).trim();
+   var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title="+psValue(notice||'Salveaza cotele placilor')+"; $d.Filter='PDF (*.pdf)|*.pdf'; $d.DefaultExt='pdf'; $d.InitialDirectory="+psValue(directory)+"; $d.FileName="+psValue(suggested)+"; $d.OverwritePrompt=$false; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$true; $owner.Text='Export Cote - alegere PDF'; $owner.StartPosition='CenterScreen'; $owner.Opacity=0; $owner.Show(); $owner.Activate(); try { $watch=[Diagnostics.Stopwatch]::StartNew(); $answer=$d.ShowDialog($owner); $watch.Stop(); $watch.ElapsedMilliseconds; if($answer -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))} } finally { $d.Dispose(); $owner.Dispose() }";
+   var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',Buffer.from('$terminalPid='+terminalPid+';\n'+fs.readFileSync(path.join(path.dirname(helper),'watch_dialog.ps1'),'utf8')+'\n'+ps,'utf16le').toString('base64')],{encoding:'utf8',timeout:600000,windowsHide:true}).trim();
    var response=raw.split(/\r?\n/),modalMs=Number(response[0]);
    performance.asteptare_dialog_PDF_ms=(performance.asteptare_dialog_PDF_ms||0)+modalMs;
    return response[1]?Buffer.from(response[1],'base64').toString('utf8'):'';
@@ -282,14 +282,17 @@
   if(!fs.existsSync(consoleHelper))throw Error('Lipseste consola: '+consoleHelper);
   jobLog=job+'.log';jobState=job+'.state';fs.writeFileSync(jobLog,'EXPORT COTE\nPornire script. Se asteapta alegerea fisierului PDF...\n','utf8');
   function psValue(value){return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(value,'utf8').toString('base64')+"'))";}
-  var terminal="$Host.UI.RawUI.WindowTitle='BAZIS - Export cote'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host 'Pornire export BAZIS...'; & ("+psValue(cfg.python)+") '-u' ("+psValue(consoleHelper)+") '--job' ("+psValue(job)+") '--input' ("+psValue(input)+")"+(environment.BAZIS_EXPORT_COTE_SAVE_JSON!=='1'?" '--no-paic-json'":"")+"; Write-Host ''; Write-Host 'Apasa Enter sau orice alta tasta pentru inchidere.' -ForegroundColor Cyan; while([Console]::KeyAvailable){[void][Console]::ReadKey($true)}; [void][Console]::ReadKey($true)";
+  var terminal="$Host.UI.RawUI.WindowTitle='BAZIS - Export cote'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host 'Pornire export BAZIS...'; & ("+psValue(cfg.python)+") '-u' ("+psValue(consoleHelper)+") '--job' ("+psValue(job)+") '--input' ("+psValue(input)+")"+(environment.BAZIS_EXPORT_COTE_SAVE_JSON!=='1'?" '--no-paic-json'":"")+"; $cancelled="+psValue(job+'.cancelled')+"; if(Test-Path -LiteralPath $cancelled){Remove-Item -LiteralPath $cancelled; return}; Write-Host ''; Write-Host 'Apasa Enter sau orice alta tasta pentru inchidere.' -ForegroundColor Cyan; while([Console]::KeyAvailable){[void][Console]::ReadKey($true)}; [void][Console]::ReadKey($true)";
   var encoded=Buffer.from(terminal,'utf16le').toString('base64');
-  var launch="$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-EncodedCommand','"+encoded+"') -WindowStyle Normal; $ack="+psValue(job+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit. Citirea modelului nu a inceput.'}";
+  var launch="$ErrorActionPreference='Stop'; $terminalProcess=Start-Process -PassThru -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-EncodedCommand','"+encoded+"') -WindowStyle Normal; [IO.File]::WriteAllText(("+psValue(job+'.terminal-pid')+"), [string]$terminalProcess.Id); $ack="+psValue(job+'.opened')+"; $until=[DateTime]::UtcNow.AddSeconds(12); while(!(Test-Path -LiteralPath $ack) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}; if(!(Test-Path -LiteralPath $ack)){throw 'Terminalul de progres nu a pornit. Citirea modelului nu a inceput.'}";
   // No inherited stdout/stderr pipes: the visible terminal outlives this
   // launcher. Waiting for its pipe EOF would keep BAZIS blocked indefinitely.
   record('initializare_script_ms',scriptStart);
   var launchStart=Date.now();
   cp.execFileSync('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(launch,'utf16le').toString('base64')],{stdio:'ignore',windowsHide:true,timeout:15000});
+        var terminalPid=Number(fs.readFileSync(job+'.terminal-pid','utf8')); fs.unlinkSync(job+'.terminal-pid');
+  var scope=typeof Model!=='undefined' && Model.SelectionCount ? require(path.resolve(path.dirname(helper),'export_scope.js'))(Model,terminalPid) : {};
+  if(scope.cancelled){fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
   record('lansare_consola_ms',launchStart);
   var directory=filename&&path.isAbsolute(filename)?path.dirname(filename):os.homedir();
   var automatic=nextPdfName(directory),suggested=automatic,notice='',destination;
@@ -299,7 +302,7 @@
    var dialogStart=Date.now();
    destination=choosePdf(directory,suggested,notice);
    record('apeluri_dialog_PDF_total_ms',dialogStart);
-   if(!destination){progress('Export anulat din dialogul de salvare.');fs.writeFileSync(jobState,'cancelled','utf8');return;}
+   if(!destination){progress('Export anulat din dialogul de salvare.');fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
    directory=path.dirname(destination);
    var selected=path.basename(destination);
    if(selected===automatic){
@@ -319,12 +322,19 @@
   var xmlStart=Date.now();
   var contextFile=job+'.xml-context',receiptFile=job+'.xml-receipt';
   var selectionCount=get(Model,'SelectionCount');
-  if(Model!==modelAtStart||selectionCount!==0||!path.isAbsolute(filename)||!fs.existsSync(filename))
-   throw Error('Salvati modelul activ si goliti selectia inainte de export.');
+  if(Model!==modelAtStart||!path.isAbsolute(filename)||!fs.existsSync(filename))
+   throw Error('Salvati modelul activ inainte de export.');
+  var nativeXml={geometry:{}};
+  if(scope.selectedOnly){
+   fs.writeFileSync(job+'.selection','selection','utf8');
+   progress('Export Cote pentru selectie. Inventar din modelul nativ.');
+  }else{
   var xmlPath=destination.slice(0,-4)+'.xml';
   progress('Generare XML...');
   var nativeExportStart=Date.now();
-  var specification=require(path.join(packageRoot,'Export XML.js')).shared(Action,xmlPath,filename);
+  var xmlExporter=require(path.join(packageRoot,'Export XML.js'));
+  var writeXml=function(){return xmlExporter.shared(Action,xmlPath,filename);};
+  var specification=scope.wholeXml?scope.wholeXml(writeXml):writeXml();
   var xmlHash=specification.hash;
   record('generare_XML_nativ_ms',nativeExportStart);
   if(Model!==modelAtStart||get(Model,'SelectionCount')!==selectionCount)
@@ -334,7 +344,7 @@
   var probe=cp.spawnSync(cfg.python,[path.join(assemblyRoot,'native_xml.py'),contextFile,receiptFile],{encoding:'utf8',windowsHide:true,timeout:600000});
   if(probe.error||probe.status!==0)throw Error((probe.stderr||'Validarea XML nu a fost finalizat\u0103.').trim());
   if(Model!==modelAtStart)throw Error('Modelul activ s-a schimbat \u00een timpul valid\u0103rii XML.');
-  var nativeXml=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
+  nativeXml=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
   progress((specification.reused?'XML reutilizat: ':'XML generat: ')+nativeXml.xml);
   var xmlTiming=nativeXml._performance||{};
   delete nativeXml._performance;
@@ -342,7 +352,6 @@
   performance.asteptare_dialoguri_XML_ms=1000*(xmlTiming.asteptare_dialoguri_XML||{}).seconds||0;
   performance.proces_XML_activ_ms=Math.max(0,performance.proces_XML_total_ms-performance.asteptare_dialoguri_XML_ms);
   performance.etape_XML=xmlTiming;
-  var scanStart=Date.now();
   progress('Model: '+nativeXml.model+' | Proiect: '+nativeXml.project+' | Predare: '+nativeXml.delivery);
   progress('XML: '+nativeXml.xml+' | '+nativeXml.identity+' | '+nativeXml.revision);
   progress('PDF: '+destination+' | Feronerie: '+nativeXml.hardware.length+' | Profile fizice: '+nativeXml.physical_profiles+' | \u00cenregistr\u0103ri nedeterminate: '+nativeXml.unresolved.length);
@@ -351,7 +360,9 @@
    var key=item.article?item.article+' | ':'';
    progress('EXCEP\u021aIE XML | '+item.kind+' | '+key+item.name+(item.records?' | \u00eenregistr\u0103ri XML: '+item.records:''));
   });
+  }
 
+  var scanStart=Date.now();
   // PAIC19-01: native typing is independent of commercial material strings.
   var typeChecker=typeof objectTypeChecker!=='undefined'?objectTypeChecker:null;
   function nativeFlag(owner,key,arg){
@@ -606,7 +617,7 @@
    if(Model!==modelAtStart)throw Error('Modelul a fost schimbat in timpul citirii. Reluati exportul.');
    var batchCount=0,batchStart=Date.now();
   while(stack.length&&batchCount++<20&&Date.now()-batchStart<60){
-   var item=stack.pop(),o=item.o;if(!o||seen.has(o)){inventoryIssue(item.path,"object_revisited_or_missing");continue;}seen.add(o);
+   var item=stack.pop(),o=item.o;if(!o||seen.has(o)){inventoryIssue(item.path,"object_revisited_or_missing");continue;}if(scope.selectedOnly && !scope.includes(o,item.selectedParent))continue;seen.add(o);
    if(++visited>100000){inventoryIssue(item.path,'global_object_limit');stack.length=0;break;}
    if(visited%100===0)progress('Citire: '+visited+' obiecte; '+panels.length+' placi; '+hardware.length+' articole de feronerie');
    var id='p'+visited,name=text(get(o,'Name')),hidden=item.hidden||get(o,'Visible')===false;
@@ -735,7 +746,7 @@
     panelRefs.push({object:o,record:p});
    }
    inventoriedChildren(o,info,row,item.owner,100000).forEach(function(child){
-    child.parent=id;child.ancestors=item.ancestors.concat([id]);child.hidden=hidden;stack.push(child);
+    child.parent=id;child.ancestors=item.ancestors.concat([id]);child.hidden=hidden;child.selectedParent=scope.selectedOnly && scope.inherits(o,item.selectedParent);stack.push(child);
    });
   }
   record('extragere_model_loturi_active_ms',batchStart);
@@ -778,7 +789,13 @@
   record('gaurire_nativa_ms',drillStart);
   progress('Calcul gauri terminat: '+(drilling.hole_count||0)+' gauri');
   // Native order metadata, independent of the model filename or folder name.
-  var report={schema:1,_xml_scope:nativeXml.scope,_xml_run_id:nativeXml.run_id,model:filename,order:order,_native_xml:nativeXml,_panel_inventory:panelInventory,nodes:nodes,panels:panels,hardware:hardware,native_profile_cut:nativeProfileCut,profile_geometry:profileGeometry,profile_geometry_issues:profileGeometryIssues,drilling:drilling,geometry_source:'BAZIS native edges / contour extrusion / NewHoleDrilling global coordinates'};
+  var report={schema:1,model:filename,order:order,_panel_inventory:panelInventory,nodes:nodes,panels:panels,hardware:hardware,native_profile_cut:nativeProfileCut,profile_geometry:profileGeometry,profile_geometry_issues:profileGeometryIssues,drilling:drilling,geometry_source:'BAZIS native edges / contour extrusion / NewHoleDrilling global coordinates'};
+  if(scope.selectedOnly) report._export_scope='selection';
+  else {
+   report._native_xml=nativeXml;
+   report._xml_scope=nativeXml.scope;
+   report._xml_run_id=nativeXml.run_id;
+  }
   progress('Pregatire date pentru PDF...');
   var serializationStart=Date.now();
   var serialized=JSON.stringify(report);
@@ -786,13 +803,14 @@
   var transferStart=Date.now();
   fs.writeFileSync(input,serialized,'utf8');
   record('scriere_transfer_JSON_ms',transferStart);
+  if(!scope.selectedOnly){
   var reconcileStart=Date.now();
   var reviewed=cp.spawnSync(cfg.python,[path.join(assemblyRoot,'native_xml.py'),input,receiptFile,'--finalize'],{encoding:'utf8',windowsHide:true,timeout:600000});
   record('reconciliere_si_confirmare_XML_ms',reconcileStart);
   if(Model!==modelAtStart||get(Model,'SelectionCount')!==selectionCount)throw Error('Modelul sau domeniul activ s-a schimbat in timpul reconcilierii.');
   if(reviewed.status===2){
    nativeDone=true;progress('Confirmarea reviziei XML a fost anulata.');
-   fs.writeFileSync(jobState,'cancelled','utf8');Action.Finish();return;
+   fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');Action.Finish();return;
   }
   if(reviewed.error||reviewed.status!==0)throw Error(reviewed.error||reviewed.stderr||'Reconcilierea XML nu a reusit.');
   var reviewedTiming=JSON.parse(reviewed.stdout||'{}');
@@ -805,6 +823,7 @@
      xmlReceipt.input_sha256!==actualTransfer)throw Error('Recipisa XML nu corespunde transferului.');
   progress('XML generat in aceasta rulare si reconciliat. Dovezile tehnologice incomplete sunt consemnate.');
 
+  }
   record('BAZIS_total_ms',scriptStart);
   try{
    performance.octeti_transfer_JSON=fs.statSync(input).size;
@@ -819,7 +838,7 @@
   if(!Action||typeof Action.Continue!=='function'||typeof Action.Finish!=='function'||typeof setTimeout!=='function')throw Error('Citirea pe loturi necesita Action.Continue/Finish si temporizator BAZIS.');
   Action.OnFinish=function(){
    if(timer!==null)clearTimeout(timer);
-   if(!nativeDone){nativeDone=true;progress('Citire oprita in BAZIS.');fs.writeFileSync(jobState,'cancelled','utf8');}
+   if(!nativeDone){nativeDone=true;progress('Citire oprita in BAZIS.');fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');}
   };
   Action.Continue();timer=setTimeout(scanBatch,20);
  }catch(e){

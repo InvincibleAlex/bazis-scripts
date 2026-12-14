@@ -33,6 +33,7 @@ try {
             for($i=$last;$i -lt $lines.Count;$i++){Update-Progress $lines[$i];Write-Host $lines[$i]}
             $last=$lines.Count
         }
+        if($state -eq 'cancelled'){return}
         if($state -in @('done','error')){
             Clear-LoadingLine
             if($state -eq 'done'){Write-Host (Progress-Line 100 '|');Write-Host 'TERMINAT. Poti inchide terminalul.' -ForegroundColor Green}
