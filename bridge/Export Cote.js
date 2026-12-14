@@ -385,6 +385,8 @@
    if(typeChecker)for(var i=0;i<methods.length;i++)
     if(nativeFlag(typeChecker,methods[i][0],object)===true)return {type:methods[i][1],source:methods[i][0]};
    // The legacy BAZIS runtime exposes native classes even when the type checker is absent.
+   if(nativeInstance(object,typeof TSize3D==='undefined'?null:TSize3D))
+    return {type:'auxiliary',source:'instanceof TSize3D'};
    if(nativeInstance(object,typeof TModelLimits==='undefined'?null:TModelLimits))
     return {type:'auxiliary',source:'instanceof TModelLimits'};
    if(nativeFlag(object,'IsTrajectoryBody')===true)
