@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 from struct import unpack
 from time import perf_counter
+from xml.etree import ElementTree
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.pdfgen.pathobject import PDFPathObject as CanvasPath
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 from wf.layout import (PAGE, Box, columns, fit, placement, sheet_boxes, fit_orthogonal, annotation_slot,
                        fit_material_views, brand_box, content_top, footer_box, LEFT, WIDTH)
@@ -22,6 +24,27 @@ IDENTITY={'01':'Specificație generală','02':'Materialitate','03':'Geometrie ș
 
 def brand_logo(path, crop_bottom=1):
     """Keep only the wordmark at the top of the full logo and trim the blank margins."""
+    if path.suffix.lower()=='.svg':
+        # The PAIC SVG contains closed polygon contours in image coordinates.
+        svg=ElementTree.parse(path).getroot()
+        outline=svg.find('{http://www.w3.org/2000/svg}path')
+        contours=[
+            [tuple(map(float,point.split(','))) for point in contour.strip().removeprefix('M').split()]
+            for contour in outline.attrib['d'].strip().rstrip('Z').split('Z')
+        ]
+        points=[point for contour in contours for point in contour]
+        left=min(x for x,y in points)
+        top=min(y for x,y in points)
+        width=max(x for x,y in points)-left
+        height=max(y for x,y in points)-top
+        drawing=CanvasPath()
+        for contour in contours:
+            first,*rest=contour
+            drawing.moveTo((first[0]-left)/width,1-(first[1]-top)/height)
+            for x,y in rest:
+                drawing.lineTo((x-left)/width,1-(y-top)/height)
+            drawing.close()
+        return drawing,width/height
     from reportlab.lib.utils import ImageReader
     with Image.open(path) as source:
         image=source.convert('RGBA')
@@ -246,8 +269,16 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             reader,ratio=logo
             width=area.height*ratio
             logo_box=Box(area.x+(area.width-width)/2,area.top,width,area.height)
-            c.drawImage(reader,logo_box.x*mm,py(area.top+area.height),width=width*mm,height=area.height*mm,
-                        mask='auto')
+            if isinstance(reader,CanvasPath):
+                c.saveState()
+                c.translate(logo_box.x*mm,py(area.top+area.height))
+                c.scale(width*mm,area.height*mm)
+                c.setFillColorRGB(0,0,0)
+                c.drawPath(reader,stroke=0,fill=1,fillMode=0)
+                c.restoreState()
+            else:
+                c.drawImage(reader,logo_box.x*mm,py(area.top+area.height),width=width*mm,height=area.height*mm,
+                            mask='auto')
         label=brand.get('project') or ''
         if label:
             size=brand_settings.get('header_pt',9)

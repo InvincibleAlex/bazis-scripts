@@ -4,6 +4,7 @@ import base64
 from collections import Counter
 from datetime import datetime
 from io import BytesIO
+from xml.etree import ElementTree
 import json
 import math
 import os
@@ -22,9 +23,8 @@ from assembly_fonts import register_body_font
 
 
 def load_template(explicit=None):
-    bundled=Path(__file__).with_name('cartus_cote.json')
-    configured=os.environ.get('BAZIS_COTE_TEMPLATE')
-    choices=[Path(explicit)] if explicit else ([Path(configured),bundled] if configured else [bundled])
+    choices=[Path(explicit)] if explicit else [Path(os.environ.get('BAZIS_COTE_TEMPLATE',r'\\RG\Bazis\Scripts\Editor Cartus\Cartus_A4_Portret_cote.json')),
+        Path(__file__).with_name('cartus_cote.json')]
     for path in choices:
         if path.is_file():
             template=json.loads(path.read_text(encoding='utf-8-sig'))
@@ -38,6 +38,9 @@ def load_template(explicit=None):
             if reference:
                 logo=Path(reference)
                 if not logo.is_absolute():logo=path.parent/logo
+                if logo.with_suffix('.svg').is_file():
+                    template['logo_svg']=logo.with_suffix('.svg')
+                    return template
                 if logo.suffix.lower() not in ('.png','.jpg','.jpeg'):raise ValueError('Logo-ul extern trebuie să fie PNG sau JPG.')
                 if not logo.is_file():raise FileNotFoundError('Logo-ul cartușului nu există: '+str(logo))
                 mime='png' if logo.suffix.lower()=='.png' else 'jpeg'
@@ -70,7 +73,7 @@ def bindings(report,panel=None,*,represented_panels=None):
 
 
 def load_manual_settings(template_path=None):
-    template=Path(template_path or os.environ.get('BAZIS_COTE_TEMPLATE') or Path(__file__).with_name('cartus_cote.json'))
+    template=Path(template_path) if template_path else Path(os.environ.get('BAZIS_COTE_TEMPLATE',r'\\RG\Bazis\Scripts\Editor Cartus\Cartus_A4_Portret_cote.json'))
     settings=Path(os.environ.get('BAZIS_COTE_PARAMETERS',str(template.with_name('Parametri_cote.json'))))
     if not settings.is_file():settings=Path(__file__).with_name('cartus_parametri.json')
     if not settings.is_file():return {}
@@ -166,10 +169,15 @@ def draw(c,template,model,*,logo=None):
         for cell in row:
             x=cell['x']*mm;y=ph-(cell['y']+cell['height'])*mm;w=cell['width']*mm;h=cell['height']*mm
             c.rect(x,y,w,h,stroke=1,fill=0);size=cell['font']*mm;line_height=size*1.25;lines=cell['lines'];caption=(len(lines)*line_height+2*b['padding']*mm) if lines else 0
-            if cell.get('logo') and template.get('logo'):
+            if cell.get('logo') and (template.get('logo_svg') or template.get('logo')):
                 with stage('logo_cartus_decodare_si_desenare'):
                     if logo is None:
-                        c.drawImage(read_logo(template),x,y+caption,width=w,height=h-caption,preserveAspectRatio=True,anchor='c',mask='auto')
+                        if template.get('logo_svg'):
+                            width,height,draw_svg=vector_logo(template['logo_svg'])
+                            x_logo,y_logo,w_logo,h_logo,_=aspectRatioFix(True,'c',x,y+caption,w,h-caption,width,height,False)
+                            draw_svg(c,x_logo,y_logo,w_logo,h_logo)
+                        else:
+                            c.drawImage(read_logo(template),x,y+caption,width=w,height=h-caption,preserveAspectRatio=True,anchor='c',mask='auto')
                     else:
                         logo(c,x,y+caption,w,h-caption)
             c.setFont(cell['font_name'],size)
@@ -199,12 +207,45 @@ def read_logo(template):
     return ImageReader(BytesIO(base64.b64decode(template['logo'].split(',',1)[1])))
 
 
+def vector_logo(path):
+    svg=ElementTree.parse(path).getroot()
+    width,height=float(svg.attrib['width']),float(svg.attrib['height'])
+    outline=svg.find('{http://www.w3.org/2000/svg}path')
+    contours=[
+        [tuple(map(float,point.split(','))) for point in contour.strip().removeprefix('M').split()]
+        for contour in outline.attrib['d'].strip().rstrip('Z').split('Z')
+    ]
+
+    def draw_svg(c,x,y,w,h):
+        c.saveState()
+        c.translate(x,y)
+        c.scale(w,h)
+        c.setFillColorRGB(0,0,0)
+        drawing=c.beginPath()
+        for first,*rest in contours:
+            drawing.moveTo(first[0]/width,1-first[1]/height)
+            for px,py in rest:
+                drawing.lineTo(px/width,1-py/height)
+            drawing.close()
+        c.drawPath(drawing,stroke=0,fill=1,fillMode=0)
+        c.restoreState()
+
+    return width,height,draw_svg
+
+
 @measured('logo_cartus_resursa_comuna')
 def shared_logo(template,writer):
     """Build one XObject and retain ReportLab's drawing name and exact placement."""
     data=BytesIO()
     resource=canvas.Canvas(data)
-    width,height=resource.drawImage(read_logo(template),0,0,mask='auto')
+    if template.get('logo_svg'):
+        width,height,draw_svg=vector_logo(template['logo_svg'])
+        resource.beginForm('PAICLogo',0,0,1,1)
+        draw_svg(resource,0,0,1,1)
+        resource.endForm()
+        resource.doForm('PAICLogo')
+    else:
+        width,height=resource.drawImage(read_logo(template),0,0,mask='auto')
     resource.save()
     images=PdfReader(data).pages[0]['/Resources']['/XObject']
     name,source=next(iter(images.items()))
@@ -288,7 +329,7 @@ def frame_pages(pages,path,template,report,contexts,*,cover_without_titleblock=F
         if number==1 and cover_without_titleblock:
             result=writer.add_blank_page(*model['page_size'])
         else:
-            uses_logo=bool(template.get('logo')) and any(
+            uses_logo=bool(template.get('logo_svg') or template.get('logo')) and any(
                 cell.get('logo') for row in model['rows'] for cell in row
             )
             if uses_logo and logo_resource is None:
