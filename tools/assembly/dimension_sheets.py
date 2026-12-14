@@ -649,7 +649,7 @@ def draw_view(c,p,lo,hi,contour,edges,holes,cuts,loops,bands,back,base,portrait=
 
 @measured('planse_tehnologice')
 def write_sheets(report,output,progress=None):
-    from technological_openings import review_openings
+    from technological_openings import exact_extrema, open_cut_outline, review_openings
     from bevel_sections import prepare_bevels
     register_body_font()
     panels=report.get('panels',[]);c=canvas.Canvas(str(output),pagesize=(PAGE_W,PAGE_H));c.setTitle('Export Cote')
@@ -687,6 +687,20 @@ def write_sheets(report,output,progress=None):
         if p.get('machining',{}).get('cuts'):
             try:
                 added,findings=review_openings(p,loops)
+                reconstructed=open_cut_outline(p,loops)
+                if reconstructed:
+                    outline,operations=reconstructed
+                    for item in findings:
+                        parts=operations.get(item.get('operation'))
+                        if parts and item['status']=='unresolved':
+                            extrema=exact_extrema(parts)
+                            item.update(status='added',opening='open_perimeter',
+                                        source='BAZIS panel.Cuts.Contour + Edges.GVertices pe ambele fețe',
+                                        local_bounds_mm=dict(min=[min(v[i] for v in extrema) for i in range(2)],
+                                                             max=[max(v[i] for v in extrema) for i in range(2)]))
+                            item.pop('reason',None)
+                    loops=[outline]+[loop for loop in loops if loop['interior']]
+                    contour=None  # The verified perimeter replaces the nominal outline.
             except (KeyError,TypeError,ValueError,ArithmeticError) as error:
                 added=[];findings=[dict(uid=p.get('uid'),id=p['id'],code=p.get('designation'),
                                         status='unresolved',reason=str(error))]
