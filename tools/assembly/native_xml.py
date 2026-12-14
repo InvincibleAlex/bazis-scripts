@@ -151,7 +151,7 @@ def collect(product):
             label = value(material, 'Наименование')
             unit = value(material, 'ЕдИзм')
             material_id = value(material, 'SyncID') or value(material, 'ID')
-            if kind == 'M3' and label and unit in {'buc.', 'set'} and value(material, 'Количество'):
+            if kind == 'M3' and label and unit and value(material, 'Количество'):
                 hardware[(code, label, unit, material_id)] += quantity(value(material, 'Количество')) * multiplier
             elif (kind == 'M3' or (not kind and typ in {'Фурнитура', 'Сборка'})):
                 unresolved.append(dict(kind='material', name=label or name, mark=mark, article=code))
@@ -367,6 +367,33 @@ def finalize(input_path, path):
         if receipt['manual_confirmation']=='refused':
             raise ConfirmationCancelled(f'Confirmarea reviziei a fost anulată. Recipisă: {path}')
         failures=[g for g in receipt['reconciliation']['groups'] if g['blocking']]
+        dimension_conflicts = []
+        for group in failures:
+            code = group['identity'][0]
+            observations = group.get('observations', [])
+            if not code or not any(
+                item['evidence'].get('finished_xy') == 'contradiction' for item in observations
+            ):
+                continue
+            sizes = {
+                tuple(sorted((round(float(x), 2), round(float(y), 2)), reverse=True))
+                for item in observations
+                for x, y in [item['native']['finished_xy']]
+                if x is not None and y is not None
+            }
+            if len(sizes) > 1:
+                dimensions = ', '.join(
+                    f'{x:g} x {y:g} mm'.replace('.', ',') for x, y in sorted(sizes)
+                )
+                dimension_conflicts.append(f'{code} ({dimensions})')
+        if dimension_conflicts:
+            details = '; '.join(dimension_conflicts)
+            other = len(failures) - len(dimension_conflicts)
+            remaining = f' Alte grupuri incompatibile: {other}.' if other else ''
+            raise SourceError(
+                'PAIC19-02: piese cu dimensiuni diferite au acelasi cod in campul Desemnare. '
+                f'{details}. Atribuie coduri distincte pieselor cu cote diferite.{remaining} Recipisa: {path}'
+            )
         raise SourceError(f'PAIC19-02: {len(failures)} grupuri incompatibile sau cu capacitate invalidă. Recipisă: {path}')
 
 

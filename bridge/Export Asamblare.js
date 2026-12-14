@@ -191,6 +191,20 @@
   var filename=typeof ModelFilename==='string'?ModelFilename:text(get(Action,'ModelFilename'));
   progress('Citire model: '+filename);
   var modelAtStart=Model;
+  var assemblyXmlPath=input+'.xml';
+  var xmlExporter=path.join(packageRoot,'Export XML.js');
+  if(!fs.existsSync(xmlExporter)&&typeof __dirname==='string')
+   xmlExporter=path.join(__dirname,'Export XML.js');
+  if(Model.SelectionCount)throw Error('Deselectati obiectele pentru inventarul XML al modelului complet.');
+  progress('Generare XML nativ pentru inventarul de feronerie...');
+  var assemblyXml;
+  try{
+   require(xmlExporter)(Action,assemblyXmlPath);
+   assemblyXml=fs.readFileSync(assemblyXmlPath).toString('base64');
+  }finally{
+   if(fs.existsSync(assemblyXmlPath))fs.unlinkSync(assemblyXmlPath);
+  }
+  if(Model!==modelAtStart||Model.SelectionCount)throw Error('Modelul sau selectia s-a schimbat in timpul exportului XML.');
   var nodes=[],panels=[],hardware=[],panelRefs=[],articleByUid=Object.create(null),seen=new WeakSet(),stack=[{o:Model,parent:null,ancestors:[],hidden:false}],visited=0;
   function scanBatch(){
    try{
@@ -286,7 +300,7 @@
   progress('Calcul nativ al gaurilor in BAZIS...');
   var drilling=calculatePanelHoles(panelRefs,articleByUid);
   progress('Calcul gauri terminat: '+(drilling.hole_count||0)+' gauri');
-  var report={schema:1,model:filename,nodes:nodes,panels:panels,hardware:hardware,drilling:drilling,geometry_source:'BAZIS native edges / contour extrusion / NewHoleDrilling global coordinates'};
+  var report={schema:1,commercial_xml_base64:assemblyXml,model:filename,nodes:nodes,panels:panels,hardware:hardware,drilling:drilling,geometry_source:'BAZIS native edges / contour extrusion / NewHoleDrilling global coordinates'};
   progress('Pregatire date pentru PDF...');
   fs.writeFileSync(input,JSON.stringify(report),'utf8');
   progress('Date pregatite. Generarea PDF continua in terminal; BAZIS poate fi folosit.');

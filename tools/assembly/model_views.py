@@ -3,6 +3,7 @@ from export_performance import measured
 import tempfile
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
+from stroke_segments import StrokeSegments
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.lib.pagesizes import A4
@@ -187,6 +188,7 @@ def write_model_views(report, output,module_name=None,subject=None):
             for vertices,holes in faces:profile_board_mask.polygon(vertices,holes)
             profile_edges=[(True,True,edge) for profile in profiles for edge in surface_mask.add_profile(profile)]
         seen=set();visible_panel_edges=[]
+        strokes=StrokeSegments()
         for is_hardware,is_profile,(a,b) in edges+profile_edges:
             # Pixel-sized depth slack on board outlines must not reveal recessed fittings.
             mask.tolerance=.05 if is_hardware else .6/max(sample_scale,1e-9)+.05
@@ -205,7 +207,8 @@ def write_model_views(report, output,module_name=None,subject=None):
                     ratio=scale/sample_scale
                     aa=(x+(aa[0]-sx)*ratio,y+(aa[1]-sy)*ratio)
                     bb=(x+(bb[0]-sx)*ratio,y+(bb[1]-sy)*ratio)
-                c.line(*aa,*bb)
+                strokes.add(aa,bb,black,.25)
+        strokes.draw(c)
         # Dimensions: the module shared with Export Wireframe F3 (tier_dimensions).
         dimensions=draw_tier_dimensions(c,tiers,body,horizontal,vertical,title,lo,hi,x,y,scale)
         top_space=dimensions.pop('_top_pt')

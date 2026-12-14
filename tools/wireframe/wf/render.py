@@ -8,6 +8,7 @@ from struct import unpack
 from time import perf_counter
 from xml.etree import ElementTree
 from reportlab.lib.units import mm
+from reportlab.lib.rl_accel import fp_str
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont, TTFError
 from reportlab.pdfgen.canvas import Canvas
@@ -443,28 +444,40 @@ def render(path, source, objects, sheets, settings, base, debug=False, trace=Non
             styles=(('hidden_hardware',196/255,.08),('hidden',170/255,.10),
                     ('unproven',.52,.12),('visible',68/255,.15),('silhouette',34/255,.25)) if sheet=='03' else (
                     (False,.60,.13),(True,0,.20))
+            style_widths={category:width for category,_,width in styles}
+            strongest={}
+            for (a,b),main in segments.items():
+                category=segments.styles[(a,b)] if sheet=='03' else main
+                if category not in style_widths or (visible_only and (a,b) not in segments.visible):
+                    continue
+                x,y=to_page(a)
+                start_point=(x*mm,py(y))
+                x,y=to_page(b)
+                end_point=(x*mm,py(y))
+                segment_key=tuple(sorted((fp_str(start_point),fp_str(end_point))))
+                previous=strongest.get(segment_key)
+                if previous is None or style_widths[category]>style_widths[previous[0]]:
+                    strongest[segment_key]=(category,start_point,end_point)
             for principal,gray,width in styles:
                 p=c.beginPath()
                 path_segments=0
                 c.setStrokeGray(gray)
                 c.setLineWidth(width*mm)
-                for (a,b),main in segments.items():
-                    category=segments.styles[(a,b)] if sheet=='03' else main
-                    if category==principal and (not visible_only or (a,b) in segments.visible):
-                        x,y=to_page(a)
-                        p.moveTo(x*mm,py(y))
-                        x,y=to_page(b)
-                        p.lineTo(x*mm,py(y))
-                        path_segments+=1
-                        if path_segments==512:
-                            c.drawPath(p)
-                            p=c.beginPath()
-                            path_segments=0
+                for category,start_point,end_point in strongest.values():
+                    if category!=principal:
+                        continue
+                    p.moveTo(*start_point)
+                    p.lineTo(*end_point)
+                    path_segments+=1
+                    if path_segments==512:
+                        c.drawPath(p)
+                        p=c.beginPath()
+                        path_segments=0
                 if path_segments:
                     c.drawPath(p)
             draw[key]={'scale_mm_per_mm':scale,'projected_bounds_mm':bounds,'segments':len(segments),
                        'principal':sum(segments.values()),'secondary':len(segments)-sum(segments.values()),
-                       'visibility':segments.diagnostic,'slot':asdict(slots[key]),
+                       'pdf_segments':len(strongest),'visibility':segments.diagnostic,'slot':asdict(slots[key]),
                        'paper_corners_mm':[to_page((bounds[0],bounds[3])),to_page((bounds[2],bounds[1]))]}
             if sheet=='02' and f02:
                 draw[key]['framing_reference']='common F02 scale for both views'
