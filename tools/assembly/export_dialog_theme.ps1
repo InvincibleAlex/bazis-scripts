@@ -143,24 +143,41 @@ function Save-ExportChoices($state, [string[]]$choices) {
 function Show-ExportChoices($owner, $title, $choices, $state) {
     $keys = @($choices.Keys)
     $previous = @(Get-ExportChoices $state $keys)
-    $footer = 23 + 47 * $keys.Count
-    $dialog = New-ExportDialog $title 565 ($footer + 66)
+    $padding = 20
+    $buttonWidth = 128
+    $buttonGap = 12
+    $rowHeight = 34
+    $rowGap = 6
+    $footer = $padding + ($rowHeight + $rowGap) * $keys.Count + 8
+    $minWidth = 2 * ($padding + $buttonWidth) + $buttonGap
+    $font = New-Object Drawing.Font('Segoe UI', 10)
+    # Measure at the same 96-DPI baseline as the dialog layout.
+    $canvas = New-Object Drawing.Bitmap(1, 1)
+    $canvas.SetResolution(96, 96)
+    $graphics = [Drawing.Graphics]::FromImage($canvas)
+    try {
+        $labelWidth = ($choices.Values | ForEach-Object {
+            $graphics.MeasureString([string]$_, $font).Width
+        } | Measure-Object -Maximum).Maximum
+    } finally { $graphics.Dispose(); $canvas.Dispose(); $font.Dispose() }
+    $width = [int][Math]::Max($minWidth, [Math]::Ceiling($labelWidth) + 2 * $padding + 56)
+    $dialog = New-ExportDialog $title $width ($footer + 42 + $padding)
     try {
         $buttons = @{}
-        $top = 20
+        $top = $padding
         foreach ($key in $keys) {
             $toggle = New-Object Windows.Forms.CheckBox
-            $toggle.SetBounds(24, $top, 517, 36)
+            $toggle.SetBounds($padding, $top, ($width - 2 * $padding), $rowHeight)
             Set-ExportToggleStyle $toggle
             $toggle.Text = $choices[$key]
             $toggle.Checked = $key -in $previous
             $dialog.Controls.Add($toggle)
             $buttons[$key] = $toggle
-            $top += 47
+            $top += $rowHeight + $rowGap
         }
         $continue = New-Object Windows.Forms.Button
         $continue.Text = 'Continuă'
-        $continue.SetBounds(273, $footer, 128, 42)
+        $continue.SetBounds(($width - $padding - 2 * $buttonWidth - $buttonGap), $footer, $buttonWidth, 42)
         Set-ExportButtonStyle $continue $true
         $continue.DialogResult = 'OK'
         $dialog.Controls.Add($continue)
@@ -172,7 +189,7 @@ function Show-ExportChoices($owner, $title, $choices, $state) {
         & $refresh
         $cancel = New-Object Windows.Forms.Button
         $cancel.Text = 'Anulează'
-        $cancel.SetBounds(413, $footer, 128, 42)
+        $cancel.SetBounds(($width - $padding - $buttonWidth), $footer, $buttonWidth, 42)
         Set-ExportButtonStyle $cancel $false
         $cancel.DialogResult = 'Cancel'
         $dialog.Controls.Add($cancel)
