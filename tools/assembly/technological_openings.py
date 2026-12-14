@@ -174,3 +174,88 @@ def review_openings(panel, loops):
         if not axis_rectangle and not (len(elements)==1 and elements[0]['type']=='circle'):
             row['limitation']='Contur nativ desenat; cotarea existentă poate să nu definească toate unghiurile sau centrele'
     return added,findings
+
+
+def open_cut_outline(panel, loops):
+    """Recover the machined perimeter from nominal primitives and both native rims."""
+    from dimension_sheets import closed_loops
+    exterior=[loop for loop in loops if not loop['interior']]
+    limits=panel.get('z_limits') or {}
+    low,high=limits.get('LowZ'),limits.get('HighZ')
+    if (len(exterior)!=1 or panel.get('geometry_source')!='BAZIS Edges.GVertices'
+            or not panel.get('frame') or low is None or high is None or high<=low):
+        return None
+    nominal=exterior[0]['elements']
+    candidates=[]
+    for ordinal,cut in enumerate(panel.get('machining',{}).get('cuts',[])):
+        trajectory=cut.get('trajectory') or {}
+        section=cut.get('section') or {}
+        depth=(cut.get('properties') or {}).get('Thickness')
+        if (trajectory.get('complete') is not True or trajectory.get('elements')
+                or section.get('complete') is not True or not isinstance(depth,(float,int))
+                or not isfinite(depth) or abs(depth)<high-low-EPS
+                or cut.get('_paic19_04_topology')=='invalid'):
+            continue
+        elements=list(flatten(section))
+        if (not elements or any(e['type'] not in ('line','arc') or
+                (e['type']=='arc' and not isinstance(e.get('counterclockwise'),bool)) for e in elements)):
+            continue
+        candidates.append((cut.get('index',ordinal),elements))
+    if not candidates:
+        return None
+    rims=[[],[]]
+    for edge in panel.get('edges',[]):
+        a,b=[to_local(panel,p) for p in edge]
+        for rim,z in zip(rims,(low,high)):
+            if abs(a[2]-z)<=EPS and abs(b[2]-z)<=EPS:
+                rim.append((a[:2],b[:2]))
+
+    def confirmed_parts(element):
+        if all(element_on_rim(element,rim) for rim in rims):
+            return [element]
+        if element['type']!='line':
+            return []
+        a,b=(xy(element[k]) for k in ('start','end'))
+        dx,dy=b[0]-a[0],b[1]-a[1]
+        length=hypot(dx,dy)
+        if length<=EPS:
+            return []
+        intervals=[]
+        for p,q in rims[0]:
+            offsets=[(x-a[0],y-a[1]) for x,y in (p,q)]
+            if any(abs(x*dy-y*dx)>EPS*length for x,y in offsets):
+                continue
+            start,end=sorted((x*dx+y*dy)/length for x,y in offsets)
+            start,end=max(0,start),min(length,end)
+            if end-start>EPS:
+                intervals.append((start,end))
+        merged=[]
+        for start,end in sorted(intervals):
+            if merged and start<=merged[-1][1]+EPS:
+                merged[-1]=(merged[-1][0],max(end,merged[-1][1]))
+            else:
+                merged.append((start,end))
+
+        def point(distance):
+            return [a[0]+dx*distance/length,a[1]+dy*distance/length]
+
+        parts=[dict(type='line',start=point(start),end=point(end)) for start,end in merged]
+        return [part for part in parts if element_on_rim(part,rims[1])]
+
+    perimeter=[part for e in nominal for part in confirmed_parts(e)]
+    if perimeter==nominal:
+        return None
+    contributing={}
+    for index,elements in candidates:
+        parts=[part for e in elements for part in confirmed_parts(e)
+               if not element_on_rim(part,rim_for(exterior[0]['points']))]
+        if parts:
+            perimeter.extend(parts)
+            contributing[index]=parts
+    if not contributing:
+        return None
+    rebuilt=closed_loops([{'elements':perimeter}])
+    if len(rebuilt)!=1 or len(rebuilt[0]['elements'])!=len(perimeter):
+        return None
+    rebuilt[0]['interior']=False
+    return rebuilt[0],contributing
