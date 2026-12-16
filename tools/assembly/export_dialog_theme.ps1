@@ -1,4 +1,4 @@
-Add-Type -Namespace BazisExport -Name DialogDpi -MemberDefinition '
+﻿Add-Type -Namespace BazisExport -Name DialogDpi -MemberDefinition '
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);'
 try { [void][BazisExport.DialogDpi]::SetThreadDpiAwarenessContext([IntPtr](-4)) }
 catch {}
@@ -43,8 +43,11 @@ function Set-ExportButtonStyle($button, [bool]$primary) {
             $graphics.FillPath($brush, $outline)
             $flags = [Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine'
             $foreground = if ($control.Enabled) { $control.ForeColor } else { [Drawing.Color]::DimGray }
+            # Center the visible glyphs within the painted button.
+            $textRise = [Math]::Max(1, [int][Math]::Round($control.Height / 21))
+            $textBounds = New-Object Drawing.Rectangle(1, (1 - $textRise), ($control.Width - 3), ($control.Height - 3))
             [Windows.Forms.TextRenderer]::DrawText($graphics, $control.Text, $control.Font,
-                $control.ClientRectangle, $foreground, $flags)
+                $textBounds, $foreground, $flags)
 
         } finally { $brush.Dispose(); $outline.Dispose() }
     })
@@ -112,4 +115,87 @@ function Show-ExportScope($owner) {
     try { $scope = $scopeDialog.ShowDialog($owner) }
     finally { $scopeDialog.Dispose() }
     return $scope
+}
+
+function Get-ExportChoices($state, $keys) {
+    try {
+        if ([IO.File]::Exists($state)) {
+            $saved = ConvertFrom-Json ([IO.File]::ReadAllText($state))
+            $valid = @($keys | Where-Object { $_ -in $saved })
+            if ($valid.Count) { return $valid }
+        }
+    } catch {}
+    return $keys
+}
+
+function Save-ExportChoices($state, [string[]]$choices) {
+    $temporary = $state + '.' + [Guid]::NewGuid().ToString('N')
+    try {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($state))
+        [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $choices -Compress))
+        if ([IO.File]::Exists($state)) { [IO.File]::Replace($temporary, $state, ($temporary + ".backup")); [IO.File]::Delete($temporary + ".backup") }
+        else { [IO.File]::Move($temporary, $state) }
+    } catch {} finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
+}
+
+function Show-ExportChoices($owner, $title, $choices, $state) {
+    $keys = @($choices.Keys)
+    $previous = @(Get-ExportChoices $state $keys)
+    $padding = 20
+    $buttonWidth = 128
+    $buttonGap = 12
+    $rowHeight = 34
+    $rowGap = 6
+    $footer = $padding + ($rowHeight + $rowGap) * $keys.Count + 8
+    $minWidth = 2 * ($padding + $buttonWidth) + $buttonGap
+    $font = New-Object Drawing.Font('Segoe UI', 10)
+    # Measure at the same 96-DPI baseline as the dialog layout.
+    $canvas = New-Object Drawing.Bitmap(1, 1)
+    $canvas.SetResolution(96, 96)
+    $graphics = [Drawing.Graphics]::FromImage($canvas)
+    try {
+        $labelWidth = ($choices.Values | ForEach-Object {
+            $graphics.MeasureString([string]$_, $font).Width
+        } | Measure-Object -Maximum).Maximum
+    } finally { $graphics.Dispose(); $canvas.Dispose(); $font.Dispose() }
+    $width = [int][Math]::Max($minWidth, [Math]::Ceiling($labelWidth) + 2 * $padding + 56)
+    $dialog = New-ExportDialog $title $width ($footer + 42 + $padding)
+    try {
+        $buttons = @{}
+        $top = $padding
+        foreach ($key in $keys) {
+            $toggle = New-Object Windows.Forms.CheckBox
+            $toggle.SetBounds($padding, $top, ($width - 2 * $padding), $rowHeight)
+            Set-ExportToggleStyle $toggle
+            $toggle.Text = $choices[$key]
+            $toggle.Checked = $key -in $previous
+            $dialog.Controls.Add($toggle)
+            $buttons[$key] = $toggle
+            $top += $rowHeight + $rowGap
+        }
+        $continue = New-Object Windows.Forms.Button
+        $continue.Text = 'Continuă'
+        $continue.SetBounds(($width - $padding - 2 * $buttonWidth - $buttonGap), $footer, $buttonWidth, 42)
+        Set-ExportButtonStyle $continue $true
+        $continue.DialogResult = 'OK'
+        $dialog.Controls.Add($continue)
+        $dialog.AcceptButton = $continue
+        $refresh = {
+            $continue.Enabled = @($buttons.Values | Where-Object { $_.Checked }).Count -gt 0
+        }.GetNewClosure()
+        foreach ($toggle in $buttons.Values) { $toggle.Add_CheckedChanged($refresh) }
+        & $refresh
+        $cancel = New-Object Windows.Forms.Button
+        $cancel.Text = 'Anulează'
+        $cancel.SetBounds(($width - $padding - $buttonWidth), $footer, $buttonWidth, 42)
+        Set-ExportButtonStyle $cancel $false
+        $cancel.DialogResult = 'Cancel'
+        $dialog.Controls.Add($cancel)
+        $dialog.CancelButton = $cancel
+        if ($dialog.ShowDialog($owner) -eq 'OK') {
+            return @($keys | Where-Object { $buttons[$_].Checked })
+        }
+    } finally { $dialog.Dispose() }
 }

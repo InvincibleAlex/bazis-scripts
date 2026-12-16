@@ -170,8 +170,6 @@
   var now=new Date();
   function pad(n){return ('0'+n).slice(-2);}
   var stamp=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate())+' '+pad(now.getHours())+'-'+pad(now.getMinutes())+'-'+pad(now.getSeconds());
-  var suggested='Previzualizare montaj - '+stamp+'.pdf';
-  var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Salveaza instructiunile de asamblare'; $d.Filter='PDF (*.pdf)|*.pdf'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(suggested,'utf8').toString('base64')+"')); $d.OverwritePrompt=$true; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$true; $owner.Text='Export Asamblare - alegere PDF'; $owner.StartPosition='CenterScreen'; $owner.Opacity=0; $owner.Show(); $owner.Activate(); if($d.ShowDialog($owner) -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))}; $d.Dispose(); $owner.Dispose()";
   var input=path.join(os.tmpdir(),'bazis-assembly-'+process.pid+'-'+Date.now()+'.json');
   var job=input+'.job',consoleHelper=path.join(path.dirname(helper),'assembly_console.py');
   if(!fs.existsSync(consoleHelper))throw Error('Lipseste consola: '+consoleHelper);
@@ -186,6 +184,8 @@
         var terminalPid=Number(fs.readFileSync(job+'.terminal-pid','utf8')); fs.unlinkSync(job+'.terminal-pid');
   var scope=typeof Model!=='undefined' && Model.SelectionCount ? require(path.resolve(path.dirname(helper),'export_scope.js'))(Model,terminalPid) : {};
   if(scope.cancelled){fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
+  var suggested='Previzualizare montaj - '+stamp+(scope.selectedOnly?' - selectie':'')+'.pdf';
+  var ps="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Salveaza instructiunile de asamblare'; $d.Filter='PDF (*.pdf)|*.pdf'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(suggested,'utf8').toString('base64')+"')); $d.OverwritePrompt=$true; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$true; $owner.Text='Export Asamblare - alegere PDF'; $owner.StartPosition='CenterScreen'; $owner.Opacity=0; $owner.Show(); $owner.Activate(); if($d.ShowDialog($owner) -eq 'OK'){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))}; $d.Dispose(); $owner.Dispose()";
   var raw=cp.execFileSync('powershell.exe',['-NoProfile','-STA','-EncodedCommand',Buffer.from('$terminalPid='+terminalPid+';\n'+fs.readFileSync(path.join(path.dirname(helper),'watch_dialog.ps1'),'utf8')+'\n'+ps,'utf16le').toString('base64')],{encoding:'utf8',timeout:600000,windowsHide:true}).trim();
   if(!raw){progress('Export anulat din dialogul de salvare.');fs.writeFileSync(job+'.cancelled','1','utf8');fs.writeFileSync(jobState,'cancelled','utf8');return;}
   var destination=Buffer.from(raw,'base64').toString('utf8');
