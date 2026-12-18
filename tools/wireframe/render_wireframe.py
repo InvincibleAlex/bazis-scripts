@@ -215,6 +215,7 @@ def main():
                     progress(line,'F01')
                 if evidence['commercial_reconciliation']['incomplete_xml']:
                     raise ValueError('F01: XML-ul conține articole de feronerie fără date comerciale complete.')
+                hide_hardware_connectors(evidence,xml)
         elif evidence is not None and payload.get('commercial_xml_error'):
             evidence['commercial_reconciliation']=dict(error=payload['commercial_xml_error'])
             if source.get('scope') == 'selection':

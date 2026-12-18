@@ -10,6 +10,7 @@
     var runId=process.pid+'-'+Date.now().toString(36)+'-'+crypto.randomBytes(8).toString('hex');
     var startupLog=path.join(os.tmpdir(),'PAIC-Wireframe-startup-'+runId+'.log');
     var terminalPid, consoleStarted=false, handedOff=false, exportStart=0, sourceContract=null;
+    var objectSpool=null;
     function progress(message, sheet) { trace('PROGRES '+(sheet||'General')+' | '+message); }
     function trace(step, reset) {
         if(!native) return;
@@ -82,17 +83,31 @@
         trace(raw?'dialog confirmat':'dialog anulat');
         return raw ? JSON.parse(Buffer.from(raw,'base64').toString('utf8')) : null;
     }
-    function writeCapture(file, data) {
-        // Piece by piece: one huge JSON string does not fit the 32-bit BAZIS memory on big models.
-        var fd=fs.openSync(file,'w');
+    function copyObjectSpool(spool, outputFd) {
+        var inputFd=fs.openSync(spool,'r'), block=Buffer.alloc(64*1024);
         try {
-            var first=true;
-            fs.writeSync(fd,'{');
+            var size;
+            while((size=fs.readSync(inputFd,block,0,block.length,null))>0){
+                var offset=0;
+                while(offset<size){
+                    var count=fs.writeSync(outputFd,block,offset,size-offset,null);
+                    if(count<=0) throw Error('Nu s-a putut scrie captura geometrica.');
+                    offset+=count;
+                }
+            }
+        } finally { fs.closeSync(inputFd); }
+    }
+    function writeCapture(file, data, spool, exclusive) {
+        // Piece by piece: one huge JSON string does not fit the 32-bit BAZIS memory on big models.
+        var fd=fs.openSync(file,exclusive?'wx':'w');
+        try {
+            fs.writeSync(fd,'{"objects":[');
+            copyObjectSpool(spool,fd);
+            fs.writeSync(fd,']');
             Object.keys(data).forEach(function(key){
                 var value=data[key];
                 if(value===undefined || typeof value==='function') return;
-                fs.writeSync(fd,(first?'':',')+JSON.stringify(key)+':');
-                first=false;
+                fs.writeSync(fd,','+JSON.stringify(key)+':');
                 if(Array.isArray(value)){
                     fs.writeSync(fd,'[');
                     for(var i=0;i<value.length;i++){
@@ -168,7 +183,8 @@
         catch(error) { return false; }
     }
     function auxiliary(obj) {
-        return instance(obj,typeof TModelLimits==='undefined'?null:TModelLimits) ||
+        return instance(obj,typeof TSize3D==='undefined'?null:TSize3D) ||
+            instance(obj,typeof TModelLimits==='undefined'?null:TModelLimits) ||
             is('ObjectIsLimits',obj) || is('ObjectIsSize3D',obj) || is('ObjectIsContour3D',obj) || is('ObjectIsCustomGroove',obj);
     }
     function role(obj) {
@@ -381,7 +397,7 @@
         return {nodes:nodes,state:'read'};
     }
     var withoutGeometry=[];
-    var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objects=[], pending=[{object:Model,parent:null,visible:true}];
+    var captureStart=Date.now(), surfaceMs=0, appearanceMs=0, inventoryOnly=0, missingComponents=0, unclassified=0, objectCount=0, pending=[{object:Model,parent:null,visible:true}];
     // Retain ancestor assemblies for grouping and descend into selected assemblies.
     var selectedBranches=new WeakSet(), xmlSelection=[];
     function containsSelection(obj, isRoot){
@@ -395,16 +411,26 @@
         return found;
     }
     if(selectedOnly && !containsSelection(Model,true)) throw Error('Selectia nu contine obiecte exportabile.');
+    var spoolPath=startupLog+'.objects';
+    fs.writeFileSync(spoolPath,'',{flag:'wx'});
+    objectSpool=spoolPath;
+    trace('captura geometrica incrementala '+objectSpool);
     while(pending.length){
         var next=pending.pop(),obj=next.object;
         if(selectedOnly && !next.selectedParent && !selectedBranches.has(obj)) continue;
-        if(objects.length>=100000 || !obj) throw Error('Inventar nativ incomplet.');
+        if(objectCount>=100000 || !obj) throw Error('Inventar nativ incomplet.');
+        var captureId=objectCount+1;
+        trace('captura #'+captureId+' etapa UID');
+        var captureUid=next.parent===null?'model':readNative(obj,'UID');
+        var captureTrace='captura #'+captureId+' UID '+captureUid+' etapa ';
+        trace(captureTrace+'clasificare');
         var kind=next.parent===null?'assembly':role(obj);
         if(kind==='hardware' && isProfileContainer(obj)) kind='assembly';
         var visible=next.visible && obj.Visible!==false;
+        if(kind==='unclassified') trace(captureTrace+'sondare geometrie neclasificata');
         var fallback=kind==='unclassified'?inspectUnclassified(obj,visible):null;
         if(fallback) kind=fallback.role;
-        var item={id:String(objects.length+1),parent:next.parent,role:kind,visible:visible};
+        var item={id:String(captureId),parent:next.parent,role:kind,visible:visible};
         if(selectedOnly && next.parent!==null && !next.selectedParent && obj.Selected===true)
             xmlSelection.push({name:String(obj.Name||''),designation:String(obj.Designation||''),role:kind});
         if(fallback){
@@ -412,17 +438,19 @@
             if(visible && kind==='unclassified') unclassified++;
         }
         if(next.parent!==null){
-            var uid=obj.UID;
+            var uid=captureUid;
             if(typeof uid==='number' && isFinite(uid) && uid>0) item.uid=String(uid);
             item.name=String(obj.Name||'');
             if(kind==='assembly'){
                 item.designation=String(obj.Designation||'');
                 item.assembly_unit=obj.IsAssemblyUnit===true;
             }
+            trace(captureTrace+'cadru');
             item.frame=kind==='unclassified'?null:frame(obj);
         }
         if(item.visible && kind!=='assembly' && kind!=='auxiliary' && kind!=='unclassified'){
             var wire=null;
+            trace(captureTrace+'muchii');
             try {
                 wire=fallback && fallback.wire ? fallback.wire : kind==='hardware' ? hardwareEdges(obj) : edges(obj);
                 item.edges=wire.segments;
@@ -435,6 +463,7 @@
                 } else {
                     // No native edges (e.g. a board inside a body subtraction): draw it from its
                     // surface when it has one, otherwise leave it out instead of stopping the export.
+                    trace(captureTrace+'suprafata de rezerva');
                     var mesh=surfaces.nativeSurface(obj,vector);
                     var boundary=mesh.surface_status==='native'?surfaces.meshBoundary(mesh.faces):{segments:[],refs:[]};
                     if(boundary.segments.length && boundary.segments.length<=100000){
@@ -455,12 +484,14 @@
                 }
             }
             var phase=Date.now();
+            trace(captureTrace+'suprafete');
             var surface=fallback && fallback.surface ? fallback.surface : surfaces.nativeSurface(obj,vector);
             if(fallback && fallback.surface){
                 item.edge_status='mesh_boundary';
                 item.edge_capture={status:'mesh_boundary',recovered_segments:wire.segments.length,missing_components:[]};
             }
             if(kind==='hardware' && wire && wire.missing){
+                trace(captureTrace+'recuperare muchii feronerie');
                 item.edge_capture=recoverHardwareEdges(obj,wire,surface);
                 item.edge_status=item.edge_capture.status;
                 missingComponents+=item.edge_capture.missing_components.length;
@@ -474,17 +505,22 @@
         }
         if(kind!=='assembly' && kind!=='auxiliary' && kind!=='unclassified'){
             var appearanceStart=Date.now();
+            trace(captureTrace+'material');
             item.appearance=(audit || sheets.indexOf('01')!==-1 || sheets.indexOf('02')!==-1)?surfaces.evidence(obj,kind):{};
             appearanceMs+=Date.now()-appearanceStart;
         }
         if(kind==='hardware' && (audit || sheets.indexOf('01')!==-1)){
             var hardwareStart=Date.now();
+            trace(captureTrace+'inventar feronerie');
             item.hardware_inventory=hardwareInventory(obj);
             appearanceMs+=Date.now()-hardwareStart;
         }
-        objects.push(item);
-        if(consoleStarted && objects.length%100===0) progress('Obiecte colectate: '+objects.length);
+        trace(captureTrace+'scriere obiect');
+        fs.appendFileSync(objectSpool,(objectCount?',':'')+JSON.stringify(item),'utf8');
+        objectCount++;
+        if(consoleStarted && objectCount%100===0) progress('Obiecte colectate: '+objectCount);
         if(kind==='assembly'){
+            trace(captureTrace+'enumerare copii');
             var list=obj.Objects||obj,count=obj.Count;
             if(!Number.isInteger(count) || count<0 || count>100000) throw Error('Copii nativi inaccesibili.');
             for(var k=count-1;k>=0;k--) pending.push({object:list[k],parent:item.id,visible:item.visible,selectedParent:next.selectedParent || (next.parent!==null && obj.Selected===true)});
@@ -507,7 +543,7 @@
     }
     var control=null,owner=null;
     try { control=Action.Control; owner=control && control.Owner; } catch(error) {}
-    var payload={schema:'paic.wireframe.capture/1',units:'mm',edge_space:'global',objects:objects,
+    var payload={schema:'paic.wireframe.capture/1',units:'mm',edge_space:'global',
         run_id:runId,viewport_picture_api:{control_save_picture:methodState(control,'SavePicture'),
             owner_save_to_picture:methodState(owner,'SaveToPicture'),invoked:false},
         native_timings_ms:{inventory_total:Date.now()-captureStart,surfaces:surfaceMs,appearance:appearanceMs,dialogs:dialogMs},
@@ -518,7 +554,7 @@
     sourceContract=payload.source;
     trace('contract surs\u0103 '+JSON.stringify({scope:sourceContract.scope,configuration:sourceContract.configuration}));
     if(audit){
-        fs.writeFileSync(audit,JSON.stringify(payload),{encoding:'utf8',flag:'wx'});
+        writeCapture(audit,payload,objectSpool,true);
         return;
     }
     nativeStage='randare \u0219i publicare';
@@ -614,8 +650,8 @@
         if(currentModel!==filename || Model!==modelAtStart ||
             crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex')!==modelHash)
             throw Error('Contextul activ sau fi\u0219ierul surs\u0103 s-a schimbat.');
-        writeCapture(capture,payload);
-        progress('Captur\u0103 \u00eencheiat\u0103: '+objects.length+' obiecte');
+        writeCapture(capture,payload,objectSpool,false);
+        progress('Captur\u0103 \u00eencheiat\u0103: '+objectCount+' obiecte');
         if(withoutGeometry.length)
             progress('Obiecte f\u0103r\u0103 geometrie proprie (de ex. \u00een \u201eSc\u0103dere corpuri\u201d), l\u0103sate deoparte: UID '+
                      withoutGeometry.slice(0,10).join(', ')+(withoutGeometry.length>10?' \u2026':''));
@@ -665,6 +701,9 @@
             else throw error;
         }
     } finally {
+        if(objectSpool){
+            try { fs.unlinkSync(objectSpool); } catch(error) { trace('curatare captura: '+error.message); }
+        }
         if(consoleStarted && !handedOff) {
             progress('Timp total de procesare: '+((Date.now()-exportStart)/1000).toFixed(2)+' s');
             trace('FLUX_TERMINAT');

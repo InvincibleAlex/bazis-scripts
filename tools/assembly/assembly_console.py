@@ -7,6 +7,7 @@ import sys
 import time
 import threading
 import re
+from console_format import progress_line
 
 class LiveConsole:
     def __init__(self):
@@ -28,7 +29,9 @@ class LiveConsole:
     def write(self,message,end='\n',error=False):
         with self.lock:
             self.update(message)
-            self.clear();print(message,end=end,file=sys.stderr if error else sys.stdout,flush=True)
+            self.clear()
+            lines=''.join(progress_line(line) for line in message.splitlines(keepends=True))
+            print(lines,end=end,file=sys.stderr if error else sys.stdout,flush=True)
     def start(self):
         if not self.enabled:return
         def animate():

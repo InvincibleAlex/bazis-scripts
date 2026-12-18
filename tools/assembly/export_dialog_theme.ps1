@@ -60,7 +60,34 @@ function Set-ExportButtonStyle($button, [bool]$primary) {
 }
 
 function Set-ExportToggleStyle($toggle) {
-    $toggle.Add_CheckedChanged({ $this.Invalidate() })
+    $initial = [double][int]$toggle.Checked
+    $animation = @{
+        Position = $initial; Start = $initial; Target = $initial
+        Clock = [Diagnostics.Stopwatch]::new()
+        Timer = [Windows.Forms.Timer]::new()
+        Control = $toggle
+    }
+    $toggle.Tag = $animation
+    $animation.Timer.Interval = 15
+    $animation.Timer.Add_Tick({
+        $elapsed = [Math]::Min(1.0, $animation.Clock.Elapsed.TotalMilliseconds / 145.0)
+        $progress = $elapsed * $elapsed * (3 - 2 * $elapsed)
+        $animation.Position = $animation.Start + ($animation.Target - $animation.Start) * $progress
+        $animation.Control.Invalidate()
+        if ($elapsed -ge 1) { $animation.Timer.Stop() }
+    }.GetNewClosure())
+    $toggle.Add_CheckedChanged({
+        $state = $this.Tag
+        $state.Target = [double][int]$this.Checked
+        if (!$this.IsHandleCreated) {
+            $state.Position = $state.Target
+            return
+        }
+        $state.Start = $state.Position
+        $state.Clock.Restart()
+        $state.Timer.Start()
+    })
+    $toggle.Add_Disposed({ $this.Tag.Timer.Dispose() })
     $toggle.Add_Paint({
         param($control, $eventArgs)
         $g = $eventArgs.Graphics
@@ -69,7 +96,7 @@ function Set-ExportToggleStyle($toggle) {
         $h = [int][Math]::Round($control.Height * 0.50)
         $w = 2 * $h
         $y = [int](($control.Height - $h) / 2)
-        $accent = [Drawing.Color]::FromArgb(29, 78, 162)
+        $position = $control.Tag.Position
         $track = New-Object Drawing.Drawing2D.GraphicsPath
         $brush = New-Object Drawing.SolidBrush([Drawing.Color]::White)
         $border = New-Object Drawing.Pen([Drawing.Color]::FromArgb(112, 121, 133))
@@ -77,13 +104,16 @@ function Set-ExportToggleStyle($toggle) {
             $track.AddArc(2, $y, $h, $h, 90, 180)
             $track.AddArc((2 + $w - $h), $y, $h, $h, 270, 180)
             $track.CloseFigure()
-            $brush.Color = if ($control.Checked) { $accent } else { [Drawing.Color]::FromArgb(243, 246, 250) }
+            $brush.Color = [Drawing.Color]::FromArgb(
+                [int](243 - 214 * $position), [int](246 - 168 * $position), [int](250 - 88 * $position))
             $g.FillPath($brush, $track)
-            if (!$control.Checked) { $g.DrawPath($border, $track) }
+            $border.Color = [Drawing.Color]::FromArgb([int](255 * (1 - $position)), 112, 121, 133)
+            $g.DrawPath($border, $track)
             $inset = [Math]::Max(2, [int]($h / 5))
             $knob = $h - 2 * $inset
-            $x = if ($control.Checked) { 2 + $w - $h + $inset } else { 2 + $inset }
-            $brush.Color = if ($control.Checked) { [Drawing.Color]::White } else { $border.Color }
+            $x = [int](2 + $inset + ($w - $h) * $position)
+            $brush.Color = [Drawing.Color]::FromArgb(
+                [int](112 + 143 * $position), [int](121 + 134 * $position), [int](133 + 122 * $position))
             $g.FillEllipse($brush, $x, ($y + $inset), $knob, $knob)
             $textX = $w + [int]($h * 0.8)
             $label = New-Object Drawing.Rectangle($textX, 0, ($control.Width - $textX), $control.Height)
@@ -149,18 +179,7 @@ function Show-ExportChoices($owner, $title, $choices, $state) {
     $rowHeight = 34
     $rowGap = 6
     $footer = $padding + ($rowHeight + $rowGap) * $keys.Count + 8
-    $minWidth = 2 * ($padding + $buttonWidth) + $buttonGap
-    $font = New-Object Drawing.Font('Segoe UI', 10)
-    # Measure at the same 96-DPI baseline as the dialog layout.
-    $canvas = New-Object Drawing.Bitmap(1, 1)
-    $canvas.SetResolution(96, 96)
-    $graphics = [Drawing.Graphics]::FromImage($canvas)
-    try {
-        $labelWidth = ($choices.Values | ForEach-Object {
-            $graphics.MeasureString([string]$_, $font).Width
-        } | Measure-Object -Maximum).Maximum
-    } finally { $graphics.Dispose(); $canvas.Dispose(); $font.Dispose() }
-    $width = [int][Math]::Max($minWidth, [Math]::Ceiling($labelWidth) + 2 * $padding + 56)
+    $width = 2 * ($padding + $buttonWidth) + $buttonGap
     $dialog = New-ExportDialog $title $width ($footer + 42 + $padding)
     try {
         $buttons = @{}
@@ -194,6 +213,25 @@ function Show-ExportChoices($owner, $title, $choices, $state) {
         $cancel.DialogResult = 'Cancel'
         $dialog.Controls.Add($cancel)
         $dialog.CancelButton = $cancel
+        $fitContent = {
+            $graphics = $dialog.CreateGraphics()
+            try {
+                $required = $dialog.ClientSize.Width
+                foreach ($toggle in $buttons.Values) {
+                    $height = [int][Math]::Round($toggle.Height * 0.50)
+                    $textOffset = 2 * $height + [int]($height * 0.8)
+                    $labelWidth = [Windows.Forms.TextRenderer]::MeasureText($graphics, $toggle.Text,
+                        $toggle.Font, [Drawing.Size]::Empty, [Windows.Forms.TextFormatFlags]::SingleLine).Width
+                    $required = [Math]::Max($required, 2 * $toggle.Left + $textOffset + $labelWidth + 4)
+                }
+                $extra = $required - $dialog.ClientSize.Width
+                $dialog.ClientSize = New-Object Drawing.Size($required, $dialog.ClientSize.Height)
+                foreach ($toggle in $buttons.Values) { $toggle.Width += $extra }
+                $continue.Left += $extra
+                $cancel.Left += $extra
+            } finally { $graphics.Dispose() }
+        }.GetNewClosure()
+        $dialog.Add_Load($fitContent)
         if ($dialog.ShowDialog($owner) -eq 'OK') {
             return @($keys | Where-Object { $buttons[$_].Checked })
         }

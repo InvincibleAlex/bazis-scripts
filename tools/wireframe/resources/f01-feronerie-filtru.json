@@ -1,11 +1,13 @@
 {
-  "descriere": "Feroneria ascunsă de pe F1. O grupă din baza de materiale BAZIS ascunde tot ce e în ea și în subgrupele ei. Numele se compară fără majuscule și diacritice. 'ascunde_coduri' ascunde articole după cod, iar 'arata_coduri' păstrează un articol chiar dacă grupa lui e ascunsă.",
+  "descriere": "Feroneria ascunsă de pe F1. O grupă din baza de materiale BAZIS ascunde tot ce e în ea și în subgrupele ei. Numele se compară fără majuscule și diacritice. 'arata_grupe' păstrează o grupă și subgrupele ei chiar dacă e într-una ascunsă. 'ascunde_coduri' ascunde articole după cod, iar 'arata_coduri' păstrează un articol chiar dacă grupa lui e ascunsă.",
   "ascunde_grupe": [
     "04 Imbinari",
     "Suruburi",
     "Minifix",
-    "Clamex",
     "Diferite gauri pentru Fragmente"
+  ],
+  "arata_grupe": [
+    "Lamello"
   ],
   "ascunde_coduri": [],
   "arata_coduri": []

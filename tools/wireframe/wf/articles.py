@@ -110,7 +110,26 @@ def hardware_components(inventory, root_uid):
     return rows,issues
 
 
+def profile_products(objects):
+    """Purchased products built only from profiles: {profile id: product object}.
+
+    The capture opens such a product like an assembly so that its profiles can be drawn;
+    its native name still carries the article code."""
+    children=defaultdict(list)
+    for obj in objects:
+        children[obj.get('parent')].append(obj)
+    owners={}
+    for obj in objects:
+        name,code=split_native(obj.get('name'))
+        parts=children.get(obj.get('id'),[]) if obj.get('id') is not None else []
+        if obj.get('role')=='assembly' and name and code and parts and all(x.get('role')=='profile' for x in parts):
+            owners.update({part['id']:obj for part in parts})
+    return owners
+
+
 def from_capture(payload):
+    products=profile_products(payload['objects'])
+    listed=set()
     rows=[]
     unknown={k:[] for k in SECTIONS}
     panels=0
@@ -119,6 +138,18 @@ def from_capture(payload):
     for obj in payload['objects']:
         uid=obj.get('uid')
         if obj['role'] not in ('panel','hardware','profile','solid'):
+            continue
+        product=products.get(obj.get('id'))
+        if product is not None:
+            # The bought article is listed, not the profiles it is made of.
+            if product['id'] not in listed:
+                listed.add(product['id'])
+                name,code=split_native(product['name'])
+                rows.append(dict(section='hardware',name=name,code=code,uid=product.get('uid'),kind='commercial',
+                                 source='BAZIS purchased product Name',root_uid=product.get('uid'),
+                                 profile_product=True))
+                if payload.get('source', {}).get('scope') == 'selection':
+                    rows[-1]['selected_component']=True
             continue
         proof=obj.get('appearance',{})
         common=proof.get('object',{})
@@ -207,11 +238,13 @@ def hide_connectors(evidence, groups, rules):
     """Drop connectors (screws, dowels, Minifix...) from the F1 hardware list.
 
     groups: {BAZIS material id: [group names, from the item's own group up to the root]};
-    rules: {"ascunde_grupe": [...], "ascunde_coduri": [...], "arata_coduri": [...]}.
-    A row is hidden when every material id behind it sits in a hidden group (at any level),
+    rules: {"ascunde_grupe": [...], "arata_grupe": [...], "ascunde_coduri": [...], "arata_coduri": [...]}.
+    A row is hidden when every material id behind it sits in a hidden group (at any level)
+    and in no group to show,
     or when its code is listed to hide; a code listed to show always stays.
     Returns the hidden rows; evidence['rows'] keeps the others."""
     hidden_groups={plain(x) for x in rules.get('ascunde_grupe') or []}
+    show_groups={plain(x) for x in rules.get('arata_grupe') or []}
     hide_codes={plain(x) for x in rules.get('ascunde_coduri') or []}
     show_codes={plain(x) for x in rules.get('arata_coduri') or []}
     kept,hidden=[],[]
@@ -221,7 +254,8 @@ def hide_connectors(evidence, groups, rules):
             continue
         code=plain(row.get('code'))
         chains=[groups.get(str(i)) for i in row.get('material_ids') or []]
-        by_group=bool(chains) and all(chain and any(plain(g) in hidden_groups for g in chain) for chain in chains)
+        by_group=bool(chains) and all(chain and any(plain(g) in hidden_groups for g in chain)
+                                      and not any(plain(g) in show_groups for g in chain) for chain in chains)
         if code and code in show_codes:
             kept.append(row)
         elif (code and code in hide_codes) or by_group:
@@ -265,7 +299,10 @@ def restrict_commercial_xml(data, selection):
 
 
 def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=None, scoped=False, all_hardware=False):
-    """Apply the same M3, unit and hierarchical quantity contract as Export Cote."""
+    """Hardware (M3) and purchased products with their hierarchical quantities.
+
+    A purchased product ('Сборка' with its own material) counts as one article whatever its
+    material class; its contents are not listed separately."""
     if sha256(data).hexdigest()!=expected_hash:
         raise ValueError('Amprenta specificației comerciale native diferă de captură.')
     root=ET.fromstring(data)
@@ -289,10 +326,13 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
     profiles=defaultdict(Decimal)
     unspecified=[]
     manufacturers=defaultdict(set)
+    inside=set()
     pending=[(products[0],Decimal(1),'0')]
     while pending:
         element,multiplier,position=pending.pop()
         item=element.find('ОсновнойМатериал')
+        purchased=(element.findtext('ТипОбъекта')=='Сборка' and item is not None
+                   and bool(item.findtext('Наименование','').strip()))
         count=multiplier*number(element.findtext('Количество','').strip() or '1')
         if item is not None:
             def value(key):
@@ -301,7 +341,7 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
                 code,name=value('Код'),value('Наименование')
                 if code and name and count:
                     profiles[code,name]+=count
-            elif value('Класс')=='M3':
+            elif value('Класс')=='M3' or purchased:
                 name,code,unit=value('Наименование'),value('Код'),value('ЕдИзм')
                 if name and (bool(unit) if all_hardware else unit in ('buc.','set')) and value('Количество'):
                     key=code,name,unit,value('SyncID') or value('ID')
@@ -312,6 +352,10 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
                         manufacturers[key].add(maker)
                 else:
                     unspecified.append(dict(code=code,name=name,node=position))
+        if purchased:
+            inside.update((x.findtext('Код','').strip(),x.findtext('Наименование','').strip())
+                          for x in element.findall('./СписокЭлементов//ОсновнойМатериал'))
+            continue
         children=element.findall('./СписокЭлементов/*')
         pending.extend((child,count,f'{position}/{i}') for i,child in reversed(list(enumerate(children))))
 
@@ -345,8 +389,10 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
     if scoped:
         for row in confirmed:
             row['selected_xml_quantity']=True
+    # Native rows the XML does not mention stay for a selection and for products made of profiles.
     evidence['rows']=[r for r in evidence['rows'] if r['section']!='hardware' or
-                      (scoped and (r['code'],r['name']) not in identities)]+confirmed
+                      ((scoped or r.get('profile_product')) and
+                       (r['code'],r['name']) not in identities|inside)]+confirmed
     native_profiles=defaultdict(list)
     for row in evidence['rows']:
         if row['kind']=='profile_material':

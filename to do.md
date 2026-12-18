@@ -12,3 +12,8 @@
   - Traducem integral pagina de prezentare, README-ul și textele publice asociate, inclusiv instrucțiunile de instalare și utilizare.
   - Scurtăm pasajele repetitive și rescriem formulările rigide. Folosim engleză firească, cu explicații directe și termeni consecvenți.
   - Verificăm exemplele și linkurile după editare.
+
+- [ ] **15 decembrie 2026 — Reorganizarea materialelor din baza BAZIS.**
+  - Organizăm categoria PAL pe producători, cu subcategorii precum PAL > EGGER, PAL > Fundermax și PAL > Kronospan, în funcție de materialele din bază.
+  - Verificăm unde se potrivește aceeași structură și la MDF, HPL, canturi sau alte categorii.
+  - Mutăm fișele existente păstrând articolele, denumirile și desemnările folosite la export.
