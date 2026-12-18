@@ -238,11 +238,13 @@ def hide_connectors(evidence, groups, rules):
     """Drop connectors (screws, dowels, Minifix...) from the F1 hardware list.
 
     groups: {BAZIS material id: [group names, from the item's own group up to the root]};
-    rules: {"ascunde_grupe": [...], "ascunde_coduri": [...], "arata_coduri": [...]}.
-    A row is hidden when every material id behind it sits in a hidden group (at any level),
+    rules: {"ascunde_grupe": [...], "arata_grupe": [...], "ascunde_coduri": [...], "arata_coduri": [...]}.
+    A row is hidden when every material id behind it sits in a hidden group (at any level)
+    and in no group to show,
     or when its code is listed to hide; a code listed to show always stays.
     Returns the hidden rows; evidence['rows'] keeps the others."""
     hidden_groups={plain(x) for x in rules.get('ascunde_grupe') or []}
+    show_groups={plain(x) for x in rules.get('arata_grupe') or []}
     hide_codes={plain(x) for x in rules.get('ascunde_coduri') or []}
     show_codes={plain(x) for x in rules.get('arata_coduri') or []}
     kept,hidden=[],[]
@@ -252,7 +254,8 @@ def hide_connectors(evidence, groups, rules):
             continue
         code=plain(row.get('code'))
         chains=[groups.get(str(i)) for i in row.get('material_ids') or []]
-        by_group=bool(chains) and all(chain and any(plain(g) in hidden_groups for g in chain) for chain in chains)
+        by_group=bool(chains) and all(chain and any(plain(g) in hidden_groups for g in chain)
+                                      and not any(plain(g) in show_groups for g in chain) for chain in chains)
         if code and code in show_codes:
             kept.append(row)
         elif (code and code in hide_codes) or by_group:

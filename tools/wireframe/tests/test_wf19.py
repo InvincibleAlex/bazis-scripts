@@ -42,10 +42,17 @@ class HardwareFilterTests(unittest.TestCase):
         evidence = self.evidence()
         self.assertEqual([r['code'] for r in hide_connectors(evidence, {}, RULES)], ['X9'])
 
+    def test_group_to_show_wins_inside_a_hidden_group(self):
+        groups = {'5': ['Clamex', 'Lamello', 'Conectori', '04 Imbinari'], '6': ['Excentrici', 'Conectori', '04 Imbinari']}
+        evidence = dict(rows=[row('L', 'Lamello Clamex', '5'), row('E', 'Excentric', '6')])
+        hidden = hide_connectors(evidence, groups, dict(ascunde_grupe=['04 Imbinari'], arata_grupe=['Lamello']))
+        self.assertEqual([r['code'] for r in hidden], ['E'])
+
     def test_shipped_filter_lists_the_connector_groups(self):
         rules = json.loads(HARDWARE_FILTER.read_text(encoding='utf-8'))
         self.assertIn('04 Imbinari', rules['ascunde_grupe'])
         self.assertIn('Minifix', rules['ascunde_grupe'])
+        self.assertEqual(rules['arata_grupe'], ['Lamello'])
         self.assertEqual(rules['arata_coduri'], [])
 
     def test_export_applies_the_filter(self):
