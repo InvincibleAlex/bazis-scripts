@@ -176,7 +176,7 @@ while (-not $done) {
 Clear-Loading
 Write-Host ''
 if ([Console]::IsInputRedirected) { return }
-Write-Host 'Apasă orice tastă pentru închidere. Consola se închide automat după 60 de secunde.' -ForegroundColor Cyan
+Write-ProgressLine 'Apasă orice tastă pentru închidere. Consola se închide automat după 60 de secunde.' -color Cyan
 $close = [Diagnostics.Stopwatch]::StartNew()
 while ($close.Elapsed.TotalSeconds -lt 60) {
     if ([Console]::KeyAvailable) { [void][Console]::ReadKey($true); break }

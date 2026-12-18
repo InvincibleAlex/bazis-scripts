@@ -14,6 +14,7 @@ import sys
 import time
 import threading
 import re
+from console_format import progress_line
 from uuid import uuid4
 from publication import Publication, check, journal_path, recover
 
@@ -50,7 +51,8 @@ class LiveConsole:
             self.update(message)
             self.clear()
             for line in message.splitlines(keepends=True) or ['']:
-                if self.color and not error and line.startswith('XML generat: '):
+                line=progress_line(line)
+                if self.color and not error and ' | General | XML generat: ' in line:
                     line='\x1b[32m'+line.rstrip('\r\n')+'\x1b[0m'+line[len(line.rstrip('\r\n')):]
                 print(line,end='',file=sys.stderr if error else sys.stdout,flush=True)
             print(end=end,file=sys.stderr if error else sys.stdout,flush=True)
