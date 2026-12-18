@@ -45,6 +45,7 @@ def validate_surface(obj, faces, uid, frame_info, vector, require):
         offset+=group['count']
     require(offset==len(faces), f'Liste de suprafețe incomplete {uid}')
     edge_uses={}
+    mismatched=[]
     normal_signs={'aligned_winding':0,'opposed_winding':0,'zero_dot':0}
     if faces:
         origin, axes, determinant=frame_info(obj.get('frame'))
@@ -65,6 +66,7 @@ def validate_surface(obj, faces, uid, frame_info, vector, require):
                     sign=math.fsum(x*y for x,y in zip(normal,native))
                     label='aligned_winding' if sign>0 else 'opposed_winding' if sign<0 else 'zero_dot'
                     normal_signs[label]+=1
+            agrees=True
             for point,target in zip((a,b,c),map(vector,world)):
                 for axis in range(3):
                     terms=[origin[axis],*(point[i]*axes[i][axis] for i in range(3))]
@@ -73,8 +75,13 @@ def validate_surface(obj, faces, uid, frame_info, vector, require):
                     # Include propagation of that subtraction through the vertex.
                     resolution=32*(math.ulp(max(map(abs,[*terms,target[axis]])))
                         +sum(abs(value) for value in point)*math.ulp(abs(origin[axis])+1))
-                    require(abs(calculated-target[axis])<=resolution,
-                            f'Transformare de triunghi incompatibilă {uid}/{index}')
+                    if abs(calculated-target[axis])>resolution:
+                        agrees=False
+            # BAZIS sometimes reports local triangles in another space (e.g. bodies inside a
+            # subtraction or mirrored blocks). The drawing uses the global triangles, so record
+            # the disagreement instead of stopping the export.
+            if not agrees:
+                mismatched.append(index)
     else:
         determinant=None
     return {'carrier':mesh.get('source'),'group_count':len(groups),
@@ -82,4 +89,5 @@ def validate_surface(obj, faces, uid, frame_info, vector, require):
             'failed_triangle':mesh.get('failed_triangle'),'channels':mesh.get('channels'),
             'attribute_states':attribute_states,'normal_sign_vs_local_winding':normal_signs,
             'exact_edge_incidence':{'single':sum(n==1 for n in edge_uses.values()),
-                'paired':sum(n==2 for n in edge_uses.values()),'multiple':sum(n>2 for n in edge_uses.values())},'determinant':determinant,'topology':'unverified','outward_normals':'unverified'}
+                'paired':sum(n==2 for n in edge_uses.values()),'multiple':sum(n>2 for n in edge_uses.values())},'determinant':determinant,
+            'local_transform_mismatch':{'count':len(mismatched),'first':mismatched[:5]},'topology':'unverified','outward_normals':'unverified'}

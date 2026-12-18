@@ -39,12 +39,14 @@ class SurfaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Interval'):
             check(obj,faces)
 
-    def test_bad_transform_and_nonfinite(self):
+    def test_bad_transform_is_reported_and_nonfinite_rejected(self):
         obj,faces=specimen()
-        for value in (11,float('nan')):
-            faces[0][1][0]=value
-            with self.assertRaises(ValueError):
-                check(obj,faces)
+        faces[0][1][0]=11
+        report=check(obj,faces)
+        self.assertEqual(report['local_transform_mismatch'],{'count':1,'first':[0]})
+        faces[0][1][0]=float('nan')
+        with self.assertRaises(ValueError):
+            check(obj,faces)
 
     def test_absent_and_empty_have_no_triangles(self):
         for status in ('absent','empty','inaccessible','invalid','limited'):
