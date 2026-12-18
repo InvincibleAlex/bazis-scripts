@@ -175,7 +175,8 @@ class Sheets(unittest.TestCase):
             reader=PdfReader(out);text=reader.pages[0].extract_text()
             self.assertEqual(receipt['pages'],1);self.assertIn('Găuri - Față [mm]',text);self.assertIn('Găuri - Spate [mm]',text);self.assertIn('D1',text);self.assertIn('D2',text)
             self.assertIn('2X23_Negru_0190_PE',text);self.assertNotIn('nu este program',text)
-            self.assertEqual(float(reader.pages[0].mediabox.width),1191)
+            # A3; the sheet takes the orientation that draws the board larger.
+            self.assertEqual(sorted(map(float,reader.pages[0].mediabox[2:])),[842,1191])
         self.assertEqual(p,before)
     def test_continuation_preserves_both_faces(self):
         p=example();p['holes']=p['holes']*8
