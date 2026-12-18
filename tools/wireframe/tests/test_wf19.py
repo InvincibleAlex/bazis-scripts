@@ -1,3 +1,4 @@
+import inspect
 import json
 import unittest
 from unittest import mock
@@ -46,6 +47,9 @@ class HardwareFilterTests(unittest.TestCase):
         self.assertIn('04 Imbinari', rules['ascunde_grupe'])
         self.assertIn('Minifix', rules['ascunde_grupe'])
         self.assertEqual(rules['arata_coduri'], [])
+
+    def test_export_applies_the_filter(self):
+        self.assertIn('hide_hardware_connectors(evidence,xml)', inspect.getsource(render_wireframe.main))
 
     def test_database_failure_keeps_the_list(self):
         evidence = self.evidence()
