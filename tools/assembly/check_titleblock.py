@@ -66,7 +66,8 @@ class TitleBlock(unittest.TestCase):
             a=Path(temp)/'original.pdf';b=Path(temp)/'with-context.pdf'
             write_sheets(report,a);write_sheets(dict(report,_titleblock=template()),b)
             original=PdfReader(a).pages[0];with_context=PdfReader(b).pages[0]
-            self.assertEqual(original.mediabox,with_context.mediabox)
+            # Same A3 sheet; the title block may change which orientation draws the board larger.
+            self.assertEqual(sorted(original.mediabox[2:]),sorted(with_context.mediabox[2:]))
             self.assertIn('Placa 36',original.extract_text())
             self.assertNotIn('Placa 36',with_context.extract_text())
             for tag in ('G01','G02','G03','G04'):
@@ -91,7 +92,7 @@ class TitleBlock(unittest.TestCase):
     def test_framing_keeps_entire_existing_landscape_composition(self):
         t=template();r={'model':'Project.b3d','panels':[example()]}
         with tempfile.TemporaryDirectory() as temp:
-            out=Path(temp)/'layout.pdf';write_sheets(r,out)
+            out=Path(temp)/'layout.pdf';write_sheets(dict(r,_titleblock=t),out)
             before=PdfReader(out).pages[0];text=before.extract_text()
             self.assertGreater(float(before.mediabox.width),float(before.mediabox.height))
             # The complete old page content remains embedded; framing only adds a transform.

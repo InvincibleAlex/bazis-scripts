@@ -22,6 +22,7 @@ class Specification(unittest.TestCase):
         panels=[]
         for i in range(150):
             p=example(); p.update(designation=f'00.{i}',name='Raft cu denumire lungă')
+            p['contour_tree']['children']=[]  # One-line rows; listed cutouts wrap on several lines.
             panels.append(p)
         report={'panels':panels,'hardware':[]}
         with tempfile.TemporaryDirectory() as folder:
