@@ -21,7 +21,9 @@
     }
     try {
     trace('intrare lansator',true);
-    var commonRoot=process.env.PAIC_ROOT || path.resolve(typeof __dirname==='string'?__dirname:'.','..');
+    // Shared root: PAIC_ROOT, else the folder above Scripts when it holds Texturi, else the RG share.
+    var scriptParent=typeof __dirname==='string' && path.resolve(__dirname,'..');
+    var commonRoot=process.env.PAIC_ROOT || (scriptParent && fs.existsSync(path.join(scriptParent,'Texturi')) ? scriptParent : '\\\\RG\\Bazis');
     var beside=typeof __dirname==='string' && path.resolve(__dirname,'Export Wireframe - Cadru');
     var choices=[process.env.PAIC_WF_ROOT,beside,path.join(commonRoot,'Scripts','Export Wireframe - Cadru')];
     var root=choices.filter(Boolean).map(function(candidate){return path.resolve(candidate);}).filter(function(candidate){
