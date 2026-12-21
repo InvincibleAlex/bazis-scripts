@@ -178,6 +178,15 @@ class Sheets(unittest.TestCase):
             # A3; the sheet takes the orientation that draws the board larger.
             self.assertEqual(sorted(map(float,reader.pages[0].mediabox[2:])),[842,1191])
         self.assertEqual(p,before)
+    def test_crowded_label_may_cross_lines_but_not_labels(self):
+        from io import BytesIO
+        from reportlab.pdfgen import canvas
+        from dimension_annotations import AnnotationLayout
+        c=canvas.Canvas(BytesIO());c.setFont('Helvetica',7);layout=AnnotationLayout((0,0,60,40))
+        for y in range(0,41,3):layout.strokes.append(((0,y),(60,y)))
+        layout.reserve((0,0,60,18))
+        box=layout.draw(c,30,10,'D 60',centered=True,target=(30,10),avoid_strokes=True)
+        self.assertGreater(box[1],18)
     def test_continuation_preserves_both_faces(self):
         p=example();p['holes']=p['holes']*8
         with tempfile.TemporaryDirectory() as temp:
