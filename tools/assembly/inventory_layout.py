@@ -45,7 +45,7 @@ def draw_numbered_labels(c,parts,point,frame,color=BLUE,*,color_for=None):
 def inventory_rows(parts,width,font_size=6.5):
     rows=[]
     for p in parts:
-        code=p.get('designation') or p['id'];dims=f"{p['width']:g} × {p['height']:g} × {p['thickness']:g}"
+        code=p.get('designation') or 'fără cod';dims=f"{p['width']:g} × {p['height']:g} × {p['thickness']:g}"
         line=f"{code}   {dims}   {p['name']}"
         lines=simpleSplit(line,'Body',font_size,width-25)
         rows.append((p,lines,max(14,len(lines)*8+5)))

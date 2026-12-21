@@ -219,6 +219,7 @@
   var packageCandidates=[],environment=get(process,'env')||{};
   if(environment.BAZIS_EXPORT_COTE_HOME)packageCandidates.push(environment.BAZIS_EXPORT_COTE_HOME);
   if(typeof __dirname!=='undefined')packageCandidates.push(path.join(__dirname,'Export Cote'));
+  packageCandidates.push(path.join(String.fromCharCode(92,92)+'RG','Bazis','Scripts','Export Cote'));
   var packageRoot=null,missing=[];
   var required=['Export XML.js','runtime/python/python.exe','runtime/python/python312.zip','runtime/python/python312.dll','runtime/python/python312._pth','runtime/python/vcruntime140.dll','runtime/python/vcruntime140_1.dll','tools/assembly/export_dimensions.py','tools/assembly/export_performance.py','tools/assembly/diagnostic_reports.py','tools/assembly/dimensions_console.py','tools/assembly/dimension_sheets.py','tools/assembly/dimension_page_layout.py','tools/assembly/dimension_sections.py','tools/assembly/dimension_annotations.py','tools/assembly/assembly_fonts.py','tools/assembly/hierarchical.py','tools/assembly/export_assembly.py','tools/assembly/visibility.py','tools/assembly/holes.py','tools/assembly/drilling_validation.py','tools/assembly/contour_validation.py','tools/assembly/hardware_labels.py','tools/assembly/inventory_layout.py','tools/assembly/module_repetitions.py','tools/assembly/callouts.py','tools/assembly/assembly_console.py','tools/assembly/model_views.py','tools/assembly/preparation_annotations.py','tools/assembly/project_legend.py','tools/assembly/specification.py','tools/assembly/native_xml.py','tools/assembly/profile_cuts.py','tools/assembly/profile_surfaces.py','tools/assembly/xml_reconciliation.py','tools/assembly/titleblock.py','tools/assembly/panel_validation.py','tools/assembly/technological_openings.py','tools/assembly/bevel_sections.py','runtime/python/Lib/site-packages/reportlab/__init__.py','runtime/python/Lib/site-packages/pypdf/__init__.py','runtime/python/Lib/site-packages/numpy/__init__.py','runtime/python/Lib/site-packages/PIL/__init__.py'];
   for(var pc=0;pc<packageCandidates.length;pc++){
@@ -417,6 +418,28 @@
    if(panel===false||cast===null)return {type:'non_panel',source:panel===false?'ObjectIsPanel=false':'AsPanel=null'};
    return {type:'unknown',source:'no_confirmed_type'};
   }
+  // A composite fitting without its own article is only a group (BAZIS also writes it to XML as
+  // a plain block). When it holds plates, read what is inside: plates stay plates, bought items hardware.
+  function isPlateGroup(object,info){
+   function grouping(o,type){
+    return type==='assembly'||(type==='composite_fastener'&&!/\r\s*\S/.test(text(get(o,'Name'))));
+   }
+   if(info.type!=='composite_fastener'||!grouping(object,info.type))return false;
+   var todo=[object],visitedGroup=new WeakSet(),steps=0;
+   while(todo.length){
+    var o=todo.pop();
+    if(!o||typeof o!=='object'||visitedGroup.has(o))continue;
+    visitedGroup.add(o);
+    if(++steps>10000)return false;
+    var type=o===object?info.type:nativeType(o).type;
+    if(type==='panel')return true;
+    if(!grouping(o,type))continue;
+    var count=get(o,'Count'),list=get(o,'Objects')||o;
+    if(typeof count!=='number'||!(count>0)||count>10000)continue;
+    for(var i=0;i<count;i++)todo.push(get(list,i));
+   }
+   return false;
+  }
   function realUid(uid){
    return (typeof uid==='number'&&Number.isSafeInteger(uid)&&uid>0)||
           (typeof uid==='string'&&/^0*[1-9][0-9]*$/.test(uid.trim()));
@@ -533,6 +556,7 @@
     var info=item.parentPath===null?{type:'model',source:'Model'}:nativeType(object);
     if(info.type==='unknown'&&isStandaloneNativeLine(object,w,h,t))
      info={type:'auxiliary',source:'standalone_native_segment'};
+    if(!item.owner&&isPlateGroup(object,info))info={type:'assembly',source:'IsFastener=true, group with plates'};
     return {info:info,row:inventoryEntry(object,info,item,positive(w)&&positive(h)&&positive(t),w!==undefined||h!==undefined)};
    }finally{record('inventariere_clasificare_ms',started);}
   }

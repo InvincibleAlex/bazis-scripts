@@ -45,8 +45,10 @@ class AnnotationLayout:
         candidates=[(0,0)]
         for radius in range(9,190,9):
             for dx,dy in [(0,1),(0,-1),(1,0),(-1,0),(1,1),(-1,1),(1,-1),(-1,-1)]:candidates.append((radius*dx,radius*dy))
+        # On crowded views a label may cross a line, never another label.
+        clear_strokes=avoid_strokes
         def available(box,xx,yy):
-            if not avoid_strokes:return self.fits(box)
+            if not clear_strokes:return self.fits(box)
             if not self.marker_fits(box):return False
             if target is None:return True
             a,b,cc,d,e,f=c._currentMatrix
@@ -54,11 +56,15 @@ class AnnotationLayout:
             start=world(*target);end=world(xx,yy-2)
             return not any(self.stroke_hits_box(start,end,old,padding=.3) for old in self.boxes)
 
-        selected=None
-        for dx,dy in candidates:
-            if secondary_rail is not None and y+dy<secondary_rail+1.5:continue
-            box=self.text_box(c,x+dx,y+dy,text,centered,secondary_colors,secondary_rail)
-            if available(box,x+dx,y+dy):selected=(x+dx,y+dy,box);break
+        def nearby():
+            for dx,dy in candidates:
+                if secondary_rail is not None and y+dy<secondary_rail+1.5:continue
+                box=self.text_box(c,x+dx,y+dy,text,centered,secondary_colors,secondary_rail)
+                if available(box,x+dx,y+dy):return (x+dx,y+dy,box)
+        selected=nearby()
+        if selected is None and clear_strokes:
+            clear_strokes=False
+            selected=nearby()
         if selected is None:
             # Deterministic free-space fallback within this view's reserved annotation region.
             a,b,cc,d,e,f=c._currentMatrix;det=a*d-b*cc

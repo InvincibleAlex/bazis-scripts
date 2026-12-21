@@ -48,13 +48,19 @@ def draw_section_mark(c,cut,convert,project,panel=None,loops=None):
     along_end=[(corners[1][i]+corners[2][i])/2 for i in range(2)]
     fractions=sorted([i/50 for i in range(2,49)],key=lambda value:abs(value-.5))
     selected=None
-    for fraction in fractions:
+    # Crowded views: keep the whole mark clear of every line, then only of other labels;
+    # at last let the section line pass labels and find room for its two lettered ends alone.
+    choices=((fraction,fits,extensions,whole) for fits,extensions,whole in
+             ((layout.marker_fits,(10,6,3),True),(layout.fits,(10,6,3),True),
+              (layout.marker_fits,(10,18,26,36,48,60),False),(layout.fits,(10,18,26,36,48,60),False))
+             for fraction in fractions)
+    for fraction,fits,extensions,whole in choices:
         origin=[along_start[i]+fraction*(along_end[i]-along_start[i]) for i in range(2)]
         a=project(convert([origin[i]-normal[i]*half for i in range(2)]));b=project(convert([origin[i]+normal[i]*half for i in range(2)]))
         length=math.dist(a,b)
         if length<.0001:continue
         u=[(b[i]-a[i])/length for i in range(2)]
-        for extension in [10,6,3]:
+        for extension in extensions:
             ends=[[a[i]-u[i]*extension for i in range(2)],[b[i]+u[i]*extension for i in range(2)]]
             for side in [1,-1]:
                 d=[-u[1]*side,u[0]*side];tails=[[q[i]-d[i]*15 for i in range(2)] for q in ends]
@@ -64,11 +70,13 @@ def draw_section_mark(c,cut,convert,project,panel=None,loops=None):
                     min([q[1] for q in points]+[r[1] for r in text_boxes])-2,
                     max([q[0] for q in points]+[r[2] for r in text_boxes])+2,
                     max([q[1] for q in points]+[r[3] for r in text_boxes])+2)
-                if not layout.marker_fits(box):continue
+                boxes=[box] if whole else [(min(q[0],tail[0],r[0])-2,min(q[1],tail[1],r[1])-2,
+                    max(q[0],tail[0],r[2])+2,max(q[1],tail[1],r[3])+2) for q,tail,r in zip(ends,tails,text_boxes)]
+                if not all(fits(item) for item in boxes):continue
                 if cut.get('bevel') and side!=1:continue
                 actual=cross_section(panel,cut,loops,fraction) if panel is not None else dict(section,origin=origin)
                 if not actual:continue
-                selected=(ends,tails,text_positions,d,u,box,actual,fraction);break
+                selected=(ends,tails,text_positions,d,u,box,boxes,actual,fraction);break
             if selected:break
         if selected:break
     if selected is None:
@@ -77,9 +85,10 @@ def draw_section_mark(c,cut,convert,project,panel=None,loops=None):
             cut['bevel_finding'].update(status='partial',reason='Spațiu insuficient pentru marcajul secțiunii')
             return
         raise ValueError('Nu există loc liber pentru marcajul secțiunii '+cut['section_label'])
-    ends,tails,text_positions,d,u,box,actual,fraction=selected
+    ends,tails,text_positions,d,u,box,boxes,actual,fraction=selected
     cut['section_detail']=actual
-    layout.reserve(box);layout.section_marks.append({'label':cut['section_label'],'box':box,'fraction':fraction})
+    for item in boxes:layout.reserve(item)
+    layout.section_marks.append({'label':cut['section_label'],'box':box,'fraction':fraction})
     c.setStrokeColor(INK);c.setFillColor(INK);c.setLineWidth(.25);c.setDash([4,2,1,2]);c.line(*ends[0],*ends[1]);c.setDash()
     cleanup=hasattr(layout,'markers')
     if cleanup:layout.cleanup_strokes.append(tuple(ends))
