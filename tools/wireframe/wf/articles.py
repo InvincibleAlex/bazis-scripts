@@ -325,6 +325,7 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
     material_ids=defaultdict(set)
     profiles=defaultdict(Decimal)
     unspecified=[]
+    model_units=[]
     manufacturers=defaultdict(set)
     inside=set()
     pending=[(products[0],Decimal(1),'0')]
@@ -343,6 +344,16 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
                     profiles[code,name]+=count
             elif value('Класс')=='M3' or purchased:
                 name,code,unit=value('Наименование'),value('Код'),value('ЕдИзм')
+                # A purchase without a database link can still carry a native
+                # model unit. Only use it for an unchanged, model-only quantity.
+                if (purchased and not unit and value('ЕдИзмСМодели') in ('buc.','set')
+                        and value('Количество') and value('КоличествоСМодели')
+                        and number(value('Количество'))==number(value('КоличествоСМодели'))
+                        and number(value('КоличествоПоСопут') or '0')==0
+                        and number(value('Коэффициент') or '1')==1):
+                    unit=value('ЕдИзмСМодели')
+                    model_units.append(dict(code=code,name=name,node=position,unit=unit,
+                                            source='ЕдИзмСМодели',quantity=value('Количество')))
                 if name and (bool(unit) if all_hardware else unit in ('buc.','set')) and value('Количество'):
                     key=code,name,unit,value('SyncID') or value('ID')
                     totals[key]+=multiplier*number(value('Количество'))
@@ -385,7 +396,7 @@ def apply_commercial_specification(evidence, data, expected_hash, *, thumbnails=
         native_only=[dict(code=k[0],name=k[1],uids=[r.get('uid') for r in refs])
                      for k,refs in native.items() if k not in identities],
         xml_only=[dict(code=r['code'],name=r['name']) for r in confirmed if not r['native_refs']],
-        incomplete_xml=unspecified)
+        incomplete_xml=unspecified,model_unit_fallbacks=model_units)
     if scoped:
         for row in confirmed:
             row['selected_xml_quantity']=True
