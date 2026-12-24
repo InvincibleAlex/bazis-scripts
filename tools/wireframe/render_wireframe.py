@@ -101,6 +101,9 @@ def commercial_summary(evidence):
     native_only=rec.get('native_only') or []
     if native_only:
         lines.append(f'{len(native_only)} articole sunt în model, dar nu în XML, deci nu apar pe F1: {names(native_only)}')
+    model_units=rec.get('model_unit_fallbacks') or []
+    if model_units:
+        lines.append(f'Unitate preluată din modelul BAZIS pentru {len(model_units)} poziții XML: {names(model_units)}')
     incomplete=rec.get('incomplete_xml') or []
     if incomplete:
         lines.append(f'{len(incomplete)} articole din XML fără unitate (buc./set) sau cantitate: {names(incomplete)}')

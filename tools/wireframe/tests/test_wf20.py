@@ -1,5 +1,6 @@
 """F1 lists the purchased product, not what it is made of."""
 from hashlib import sha256
+import re
 import unittest
 
 from wf.articles import apply_commercial_specification, from_capture
@@ -36,6 +37,27 @@ def apply(payload, children, **options):
 
 
 class PurchasedProductTests(unittest.TestCase):
+    def test_native_model_unit_requires_matching_quantities(self):
+        body = material('M9', 'Suport cabluri', 'SC60').replace(
+            '<ЕдИзм>buc.</ЕдИзм>', '<ЕдИзм/><ЕдИзмСМодели>buc.</ЕдИзмСМодели>'
+            '<КоличествоСМодели>1.0</КоличествоСМодели><КоличествоПоСопут>0</КоличествоПоСопут>'
+            '<Коэффициент>1</Коэффициент>')
+        def reconcile(profile):
+            data = specification(node('Сборка', profile))
+            return apply_commercial_specification(from_capture(capture()), data, sha256(data).hexdigest(),
+                                                  all_hardware=True)
+        result = reconcile(body)
+        self.assertEqual([(r['unit'], r['quantity']) for r in result['rows']], [('buc.', '1')])
+        self.assertEqual(result['commercial_reconciliation']['model_unit_fallbacks'][0]['code'], 'SC60')
+        for field, value in [('КоличествоСМодели', '2'), ('КоличествоПоСопут', '1'),
+                             ('Коэффициент', '2'), ('ЕдИзмСМодели', ''), ('Количество', '')]:
+            with self.subTest(field=field):
+                xml = re.sub(f'<{field}>.*?</{field}>', f'<{field}>{value}</{field}>', body)
+                self.assertEqual(reconcile(xml)['states']['hardware'], 'incomplete')
+        explicit = reconcile(body.replace('<ЕдИзм/>', '<ЕдИзм>set</ЕдИзм>'))
+        self.assertEqual(explicit['rows'][0]['unit'], 'set')
+        self.assertEqual(explicit['commercial_reconciliation']['model_unit_fallbacks'], [])
+
     def test_product_of_any_class_replaces_its_profiles(self):
         product = node('Сборка', material('M9', 'Suport cabluri', 'SC60'))
         self.assertEqual(apply(capture(), product * 2), [('commercial', 'Suport cabluri', '2')])
