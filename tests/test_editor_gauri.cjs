@@ -39,7 +39,15 @@ function host(parts,dialogs=[],selected=0) {
             if(yes)this.OnOkButtonClick();else this.OnCancelButtonClick();
             return yes;
         }};
-        ['Label','Combo','String','Button','Bool'].forEach(k=>win.Properties['New'+k]=(name,value)=>control(k,name,value));
+        function attach(parent) {
+            ['Label','Combo','String','Button','Bool'].forEach(k=>parent['New'+k]=(name,value)=>control(k,name,value));
+        }
+        attach(win.Properties);
+        win.Properties.NewGroup=name=>{
+            const group=control('Group',name);
+            attach(group);
+            return group;
+        };
         forms.push(win);
         return win;
     }
@@ -111,7 +119,10 @@ test('Intrare decalată, oglindire, fața superioară, grosimi distincte',()=>{
     assert.equal(rows.length,3);
     assert.equal(rows[0].op.real,11.5);
     assert.equal(rows[0].op.offset,4.5);
-    assert(api.present(rows[0],api.profiles[0]).cols[5].includes('9,5'));
+    const displayed=api.present(rows[0],api.profiles[0]).cols;
+    assert.equal(displayed[1],'3');
+    assert.equal(displayed[2],'16');
+    assert.equal(displayed[5],'Ø3 × 9,5 mm');
     assert.equal(api.present(rows[1],api.profiles[0]).status,'Conform');
     assert.equal(api.present(rows[2],api.profiles[0]).status,'Neconform');
     p.NToObject=v=>vector(v.x,v.z,-v.y);
@@ -196,24 +207,26 @@ test('Fără editări și fără asociere sigură',()=>{
     assert.deepEqual(h.calls,['finish']);
 });
 
-test('Text fără Enter, schimbare de pagină și profil, Aplică direct, identitate păstrată',()=>{
+test('Text fără Enter, derulare și profil, Aplică direct, identitate păstrată',()=>{
     const f=fastener('Montaj',Array.from({length:11},(_,i)=>[8,i+1]));
     const p=panel(18,'MDF',f.Holes.map((x,i)=>[f,i,x.Depth]));
     const h=host([p],[(cs)=>{
         const controls=kind=>cs.filter(c=>c.kind===kind && c.Visible);
         const first=controls('String')[0];
-        first.Value='5';
+        assert.equal(controls('String').length,22);
+        assert.equal(controls('Group')[0].Scrollable,true);
+        assert(!cs.some(c=>c.Name==='Înainte'||c.Name==='Înapoi'));
+        first.OnActivate();
+        first.Validate=()=>{first.Value='5';};
         first.OnDeactivate();
-        const next=cs.find(c=>c.Name==='Înainte');
-        next.OnClick();
         const last=controls('String').slice(-1)[0];
         last.Value='12,75';
         const combo=controls('Combo')[0];
         combo.ItemIndex=1;combo.OnChange();
         assert.equal(controls('String')[0].Value,'5');
-        next.OnClick();
         assert.equal(controls('String').slice(-1)[0].Value,'12,75');
-        controls('String').slice(-1)[0].Value='13,25';
+        last.OnActivate();
+        last.Validate=()=>{last.Value='13,25';};
         return true;
     }]);
     vm.runInNewContext(code,h.ctx);
@@ -292,4 +305,61 @@ test('Nu comasează recomandări diferite la limita de toleranță',()=>{
     assert.equal(api.present(rows[0],api.profiles[0]).status,'Conform');
     assert.equal(api.present(rows[1],api.profiles[0]).status,'Neconform');
 });
-console.log(passed+' verificări PAIC-EG-01.1 trecute.');
+test('Rând ascuns, valori și ștergere păstrate până la aplicare',()=>{
+    const f=fastener('Șurub',[[8,7],[5,4],[3,10]]);
+    const p=panel(18,'MDF',[[f,0,7],[f,1,4],[f,2,10]]);
+    const h=host([p],[(cs)=>{
+        const fields=cs.filter(c=>c.kind==='String');
+        const [filter]=cs.filter(c=>c.kind==='Bool');
+        const remove=cs.filter(c=>c.kind==='Bool')[2];
+        fields[0].Value='7,5';
+        fields[1].Value='6.5';
+        remove.Value=true;remove.OnChange();
+        filter.Value=true;filter.OnChange();
+        assert.equal(fields[0].Visible,false);
+        filter.Value=false;filter.OnChange();
+        assert.equal(fields[0].Value,'7,5');
+        assert.equal(fields[1].Value,'6.5');
+        assert.equal(remove.Value,true);
+        filter.Value=true;filter.OnChange();
+        return true;
+    }]);
+    vm.runInNewContext(code,h.ctx);
+    assert.deepEqual(h.alerts,[]);
+    assert.deepEqual(f.Holes.map(x=>[x.Diameter,x.Depth]),[[7.5,6.5],[0,0],[3,10]]);
+});
+test('Origine incertă: doar verificare manuală, fără valoare nominală inventată',()=>{
+    const f=fastener('Fixare',[[3,16]]);
+    const p=panel(18,'PAL',[[f,0,10]]);
+    const api=facade([p]),row=api.inventory().rows[0];
+    assert.match(api.present(row,api.profiles[0]).cols[5],/manual/);
+});
+test('Aplică validează grupul înainte de închidere, chiar fără eveniment de activare',()=>{
+    const f=fastener('Șurub',[[5,8]]);
+    const p=panel(18,'MDF',[[f,0,8]]);
+    let checked=false;
+    const h=host([p],[(cs)=>{
+        const body=cs.find(c=>c.kind==='Group');
+        const fields=cs.filter(c=>c.kind==='String');
+        body.Validate=()=>{
+            assert.equal(f.Holes[0].Depth,8);
+            fields[1].Value='9.25';
+            checked=true;
+            return true;
+        };
+        return true;
+    }]);
+    vm.runInNewContext(code,h.ctx);
+    assert(checked);
+    assert.equal(f.Holes[0].Depth,9.25);
+});
+test('Aceeași definiție nominală, decalaje reale diferite, recomandări distincte',()=>{
+    const f=fastener('Șurub',[[3,16],[3,16]]);
+    f.Holes[0].Position=vector(-4.5);
+    f.Holes[1].Position=vector(-2);
+    const p=panel(18,'MDF',[[f,0,11.5],[f,1,14]]);
+    const api=facade([p]), rows=api.inventory().rows;
+    assert.equal(rows.length,2);
+    assert.deepEqual(Array.from(rows,r=>api.present(r,api.profiles[0]).cols[5]),['Ø3 × 9,5 mm','Ø3 × 7 mm']);
+});
+console.log(passed+' verificări PAIC-EG-01.2 trecute.');
