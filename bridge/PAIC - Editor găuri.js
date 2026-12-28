@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.3 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.4 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -349,7 +349,7 @@
             if (change.depth===s.depth) change.depth=null;
             if (change.diameter===s.diameter) change.diameter=null;
             if (change.depth===null && change.diameter===null) return;
-            if (originalIndex(s.fast,s.old)!==s.index || s.old.Diameter!==s.diameter || s.old.Depth!==s.depth) {
+            if (String(s.fast.UID)+'/'+s.index!==s.id || originalIndex(s.fast,s.old)!==s.index || s.old.Diameter!==s.diameter || s.old.Depth!==s.depth) {
                 throw Error('Defini\u021bia feroneriei s-a schimbat. Redeschide editorul.');
             }
             edits.push(change);
@@ -393,25 +393,47 @@
             depth,result.limit,result.status,info.trim() || '\u2014',String(row.ops.length)]};
     }
 
-    // WinForms virtual table embedded in this command; model data only travels via stdin.
+    // Embedded STA dialog. Private per-session JSON; no inherited pipes or EOF handshake.
     var gridProgram=`
 $ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
+$job=$env:PAIC_EG_SESSION
 $utf=[Text.Encoding]::UTF8
-$payload=$utf.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())) | ConvertFrom-Json
+$signal=[IO.Path]::Combine($job,'phase')
+$answer=[IO.Path]::Combine($job,'answer.json')
+$partial=[IO.Path]::Combine($job,'answer.part')
+$phase='PowerShell STA'
+$reply=@{kind='cancel'}
+$owner=$null
+try {
+    [IO.File]::WriteAllText($signal,$phase,$utf)
+    $owner=[Diagnostics.Process]::GetProcessById([int]$env:PAIC_EG_HOST)
+    if($owner.HasExited){throw 'Procesul gazd\u0103 a fost \u00eenchis.'}
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [Windows.Forms.Application]::SetUnhandledExceptionMode([Windows.Forms.UnhandledExceptionMode]::ThrowException)
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $phase='citirea inventarului'
+    [IO.File]::WriteAllText($signal,$phase,$utf)
+    $inputFile=[IO.Path]::Combine($job,'inventory.json')
+    $payload=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($inputFile,$utf))
+    [IO.File]::Delete($inputFile)
+    if(!$payload.rows.Count){throw 'Inventar lips\u0103.'}
+    $phase='ini\u021bializarea grilei'
+    [IO.File]::WriteAllText($signal,$phase,$utf)
 $form=[Windows.Forms.Form]::new()
 $form.Text='PAIC \u2013 Editor g\u0103uri'
-$form.StartPosition='CenterScreen'
+$form.StartPosition='Manual'
+$form.ShowInTaskbar=$true
 $form.Font=[Drawing.Font]::new('Segoe UI',9)
 $form.AutoScaleMode='None'
 $unit=$form.CreateGraphics()
 try {$dpi=$unit.DpiX/96.0} finally {$unit.Dispose()}
 function px($n){return [int][Math]::Round($dpi*$n)}
-$area=[Windows.Forms.Screen]::FromControl($form).WorkingArea
+$area=[Windows.Forms.Screen]::FromHandle($owner.MainWindowHandle).WorkingArea
 $form.MinimumSize=[Drawing.Size]::new([Math]::Min((px 910),$area.Width),[Math]::Min((px 365),$area.Height))
 $form.Size=[Drawing.Size]::new([Math]::Min((px 1330),$area.Width),[Math]::Min((px 755),$area.Height))
+$form.Left=$area.Left+[int](($area.Width-$form.Width)/2)
+$form.Top=$area.Top+[int](($area.Height-$form.Height)/2)
 $form.BackColor=[Drawing.Color]::FromArgb(245,247,249)
 function widget($control,$parent,$caption,$x,$y,$w,$h){
     $control.Text=$caption
@@ -659,7 +681,7 @@ $rules.add_Click({[void][Windows.Forms.MessageBox]::Show($form,($payload.profile
 $choice.add_SelectedIndexChanged({refreshView})
 $filter.add_CheckedChanged({refreshView})
 $form.add_ResizeEnd({sizeRows})
-$form.add_Shown({sizeRows})
+
 $timer=[Windows.Forms.Timer]::new()
 $timer.Interval=160
 $timer.add_Tick({$timer.Stop();sizeRows})
@@ -688,13 +710,55 @@ $apply.add_Click({
     $state.result=@{profile=$choice.SelectedIndex;filtered=$filter.Checked;edits=$edits.ToArray()}
     $form.DialogResult='OK'
 })
+# Report readiness from the message pump, not just from process creation.
+$watch=[Windows.Forms.Timer]::new()
+$watch.Interval=1000
+$watch.add_Tick({
+    if($owner.HasExited -or ![IO.Directory]::Exists($job)){
+        $watch.Stop()
+        [Windows.Forms.Application]::ExitThread()
+        return
+    }
+    [IO.File]::SetLastWriteTimeUtc($signal,[DateTime]::UtcNow)
+})
+$form.add_Shown({
+    sizeRows
+    $form.WindowState='Normal'
+    $form.TopMost=$true
+    $form.BringToFront()
+    $form.Activate()
+    $form.TopMost=$false
+    if(!$form.Visible -or !$form.IsHandleCreated -or ![Windows.Forms.Screen]::FromRectangle($form.Bounds).WorkingArea.IntersectsWith($form.Bounds)){
+        throw 'Fereastra nu este vizibil\u0103 pe ecran.'
+    }
+    [IO.File]::WriteAllText($signal,'shown',$utf)
+    $watch.Start()
+})
 try {
     refreshView
-    if($form.ShowDialog() -eq 'OK' -and $null -ne $state.result){
-        $response=ConvertTo-Json -InputObject $state.result -Depth 6 -Compress
-        [Console]::Out.Write([Convert]::ToBase64String($utf.GetBytes($response)))
+    $phase='afi\u0219area ferestrei'
+    [IO.File]::WriteAllText($signal,$phase,$utf)
+    $choiceResult=$form.ShowDialog()
+    if($choiceResult -eq 'OK'){
+        if($null -eq $state.result){throw 'Aplic\u0103 f\u0103r\u0103 r\u0103spuns.'}
+        $reply=@{kind='apply';data=$state.result}
     }
-} finally {$timer.Dispose();$form.Dispose()}
+} finally {
+    $watch.Dispose()
+    $timer.Dispose()
+    $form.Dispose()
+}
+} catch {
+    $reply=@{kind='error';message=($phase+': '+$_.Exception.Message)}
+} finally {
+    if($null -ne $owner){$owner.Dispose()}
+}
+# Announce a complete response only after the form has released its resources.
+if([IO.Directory]::Exists($job)){
+    $json=ConvertTo-Json -InputObject $reply -Depth 7 -Compress
+    [IO.File]::WriteAllText($partial,$json,$utf)
+    [IO.File]::Move($partial,$answer)
+}
 `;
 
     function gridData(data) {
@@ -731,82 +795,189 @@ try {
             headers:['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
                      'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'],rows:rows};
     }
-    function dialog(payload) {
-        var cp=require('child_process'),path=require('path');
+    // BAZIS drives this action via timers. A session owns only its own child
+    // and four local data files. No native object is passed to the dialog.
+    function dialog(payload,done) {
+        var cp=require('child_process'), fs=require('fs'), path=require('path');
         var exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-        var raw;
-        try {
-            raw=cp.execFileSync(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',gridProgram],
-                {windowsHide:true,encoding:'utf8',maxBuffer:16777216,
-                 input:Buffer.from(JSON.stringify(payload),'utf8').toString('base64')}).trim();
-        } catch (error) {
-            // execFileSync.message embeds the entire command line. Surface the actual failure only.
-            var reason=String(error.stderr || error.code || error.status || 'Windows PowerShell indisponibil').trim();
-            throw Error('Editor Windows indisponibil. '+reason.slice(0,520));
+        var base=process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Temp') : require('os').tmpdir();
+        if (!/^[a-z]:[\\/]/i.test(base)) throw Error('Editorul necesit\u0103 un director temporar local.');
+        var dir=fs.mkdtempSync(path.join(base,'paic-eg-'));
+        var input=path.join(dir,'inventory.json'), phase=path.join(dir,'phase');
+        var answer=path.join(dir,'answer.json'), part=path.join(dir,'answer.part');
+        var child=null, timer=null, closed=false, exited=false, fault=null;
+        var started=Date.now(), ready=false, stage='lansare PowerShell', published=0;
+        function clean() {
+            [input,phase,part,answer].forEach(function(f) {
+                try {fs.unlinkSync(f);} catch (_) {}
+            });
+            try {fs.rmdirSync(dir);} catch (_) {}
         }
-        if (!raw) return null;
-        return JSON.parse(Buffer.from(raw,'base64').toString('utf8'));
-    }
-    function FurnGroupMenu(data) {
-        var payload=gridData(data);
-        while (true) {
-            var reply=dialog(payload);
-            if (!reply) return null;
-            if (!Array.isArray(reply.edits) || !profiles[reply.profile] || typeof reply.filtered!=='boolean') {
-                throw Error('R\u0103spuns incomplet al editorului.');
+        function release() {
+            if (closed) return;
+            closed=true;
+            if (timer!==null) clearTimeout(timer);
+            if (child && child.pid && !exited && child.exitCode==null) {
+                // Node's child handle belongs to this invocation only.
+                try {child.kill();} catch (_) {}
             }
-            var seen=new Set();
-            reply.edits.forEach(function (edit) {
-                if (!data.drafts.has(edit.key) || seen.has(edit.key) || typeof edit.remove!=='boolean' ||
-                    typeof edit.diameter!=='string' || typeof edit.depth!=='string') throw Error('R\u00e2nd editat neidentificat.');
-                seen.add(edit.key);
-                var draft=data.drafts.get(edit.key);
-                draft.remove=edit.remove;
-                draft.diameter=edit.diameter;
-                draft.depth=edit.depth;
-            });
-            data.rows.forEach(function(row) {
-                if (!seen.has(row.key)) {
-                    row.draft.remove=false;
-                    row.draft.diameter=row.draft.depth='';
-                }
-            });
-            try {
-                var plan=FurnNew(data.rows);
-                if (!plan.length) return [];
-                var removeCount=plan.filter(function(e){return e.remove;}).length;
-                var shared=plan.filter(function(e){return e.source.operations.length>1;}).length;
-                if (!(removeCount || shared || reply.filtered) ||
-                    confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
-                            shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) return plan;
-            } catch(error) {alert(String(error.message || error));}
-            payload.profile=reply.profile;
-            payload.filtered=reply.filtered;
-            payload.rows.forEach(function(r){
-                var draft=data.drafts.get(r.key);
-                r.cells[7]=draft.remove;
-                r.cells[8]=draft.diameter;
-                r.cells[9]=draft.depth;
-            });
+            clean();
         }
+        function complete(error,reply) {
+            if (closed) return;
+            release();
+            done(error,reply);
+        }
+        function poll() {
+            if (closed) return;
+            var reply;
+            try {
+                var now=Date.now();
+                if (fault) throw fault;
+                if (fs.existsSync(phase)) {
+                    stage=fs.readFileSync(phase,'utf8').replace(/^\uFEFF/,'').trim() || stage;
+                    if (stage==='shown') ready=true;
+                }
+                if (fs.existsSync(answer)) {
+                    if (!published) published=now;
+                    if (exited || child.exitCode!=null) {
+                        var stat=fs.statSync(answer);
+                        if (!stat.size || stat.size>16777216) throw Error('Dimensiune de r\u0103spuns incorect\u0103.');
+                        reply=JSON.parse(fs.readFileSync(answer,'utf8').replace(/^\uFEFF/,''));
+                        if (reply.kind==='error') {stage='PowerShell';throw Error(String(reply.message).slice(0,480));}
+                        if (reply.kind!=='cancel' && !(reply.kind==='apply' && ready && reply.data)) {
+                            throw Error('R\u0103spuns neconfirmat sau incomplet.');
+                        }
+                        if (child.exitCode!==0 || child.signalCode) throw Error('Procesul s-a \u00eenchis anormal.');
+                    } else if (now-published>4500) throw Error('Procesul nu a eliberat fereastra.');
+                } else if (exited || child.exitCode!=null) {
+                    throw Error('Procesul s-a \u00eenchis f\u0103r\u0103 r\u0103spuns. Cod '+child.exitCode+'.');
+                } else if (!ready && now-started>30000) {
+                    throw Error('Fereastra nu a confirmat afi\u0219area \u00een 30 s.');
+                } else if (ready && now-fs.statSync(phase).mtimeMs>20000) {
+                    throw Error('Fereastra nu mai r\u0103spunde de 20 s.');
+                }
+                if (!reply) {timer=setTimeout(poll,ready?250:125);return;}
+            } catch (e) {
+                complete(Error('Editor Windows ('+(ready?'dialog activ':stage)+'): '+String(e.message || e)));
+                return;
+            }
+            complete(null,reply.kind==='apply'?reply.data:null);
+        }
+        try {
+            fs.writeFileSync(input,JSON.stringify(payload),{encoding:'utf8',flag:'wx'});
+            var env=Object.assign({},process.env,{PAIC_EG_SESSION:dir,PAIC_EG_HOST:String(process.pid)});
+            child=cp.spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',gridProgram],
+                {cwd:path.dirname(exe),env:env,windowsHide:true,stdio:'ignore'});
+            child.on('error',function(e){fault=Error('Pornire PowerShell: '+(e.code || e.message));});
+            child.once('exit',function(){exited=true;if(closed) clean();});
+            child.unref();
+            if (!child.pid) throw Error('PowerShell nu a pornit. Verific\u0103 disponibilitatea aplica\u021biei.');
+            timer=setTimeout(poll,125);
+        } catch(e) {release();throw e;}
+        return release;
+    }
+    function reviewReply(data,payload,reply) {
+        if (!reply || !Array.isArray(reply.edits) || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean') {
+            throw Error('R\u0103spuns incomplet al editorului.');
+        }
+        var seen=new Set();
+        reply.edits.forEach(function (edit) {
+            if (!edit || !data.drafts.has(edit.key) || seen.has(edit.key) || typeof edit.remove!=='boolean' ||
+                typeof edit.diameter!=='string' || typeof edit.depth!=='string') throw Error('R\u00e2nd editat neidentificat.');
+            seen.add(edit.key);
+            var draft=data.drafts.get(edit.key);
+            draft.remove=edit.remove;
+            draft.diameter=edit.diameter;
+            draft.depth=edit.depth;
+        });
+        data.rows.forEach(function(row) {
+            if (!seen.has(row.key)) {
+                row.draft.remove=false;
+                row.draft.diameter=row.draft.depth='';
+            }
+        });
+        try {
+            var plan=FurnNew(data.rows);
+            if (!plan.length) return [];
+            var removeCount=plan.filter(function(e){return e.remove;}).length;
+            var shared=plan.filter(function(e){return e.source.operations.length>1;}).length;
+            if (!(removeCount || shared || reply.filtered) ||
+                confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
+                        shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) return plan;
+        } catch(error) {alert(String(error.message || error));}
+        payload.profile=reply.profile;
+        payload.filtered=reply.filtered;
+        payload.rows.forEach(function(r){
+            var draft=data.drafts.get(r.key);
+            r.cells[7]=draft.remove;
+            r.cells[8]=draft.diameter;
+            r.cells[9]=draft.depth;
+        });
+        return null;
     }
 
     function run() {
-        try {
+        var ended=false, pending=null, release=null;
+        function stop() {
+            ended=true;
+            if (pending!==null) {clearTimeout(pending);pending=null;}
+            if (release) {release();release=null;}
+        }
+        function finish(cancel,error) {
+            if (ended) return;
+            stop();
+            try {
+                if (error) alert('PAIC \u2013 Editor g\u0103uri\n'+String(error.message || error).slice(0,700));
+            } finally {
+                if (cancel) Action.Cancel();
+                else Action.Finish();
+            }
+        }
+        function schedule(fn) {
+            pending=setTimeout(function () {
+                pending=null;
+                if (ended) return;
+                try {fn();} catch (error) {finish(true,error);}
+            },25);
+        }
+        function start() {
+            var model=Model, count=model.Count, selected=model.SelectionCount, filename=Action.ModelFilename;
             var data=inventory();
             if (!data.rows.length) {
                 alert('Nu s-au g\u0103sit g\u0103uri \u00een panourile vizibile din domeniul ales.');
-                Action.Finish();
+                finish(false);
                 return;
             }
-            var edits=FurnGroupMenu(data);
-            if (!edits) { Action.Cancel(); return; }
-            NewPanel(edits);
-            Action.Finish();
-        } catch (error) {
-            alert('PAIC \u2013 Editor g\u0103uri\n'+String(error.message || error));
-            Action.Cancel();
+            var payload=gridData(data);
+            function open() {
+                release=dialog(payload,function(error,reply) {
+                    release=null;
+                    if (ended) return;
+                    if (error || !reply) {finish(true,error);return;}
+                    schedule(function () {
+                        if (Model!==model || Action.ModelFilename!==filename || Model.Count!==count || Model.SelectionCount!==selected) {
+                            throw Error('Modelul sau selec\u021bia s-a schimbat. Redeschide editorul.');
+                        }
+                        var plan=reviewReply(data,payload,reply);
+                        if (ended) return;
+                        if (!plan) {schedule(open);return;}
+                        NewPanel(plan);
+                        finish(false);
+                    });
+                });
+            }
+            open();
         }
+        try {
+            if (typeof Action.Continue!=='function' || typeof Action.Cancel!=='function' ||
+                typeof Action.Finish!=='function' || typeof setTimeout!=='function' || typeof clearTimeout!=='function') {
+                throw Error('Acest BAZIS nu expune ciclul asincron necesar editorului.');
+            }
+            Action.OnFinish=stop;
+            Action.Continue();
+            schedule(start);
+        } catch (error) {finish(true,error);}
     }
     run();
 }());
