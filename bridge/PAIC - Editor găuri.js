@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.4 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.5 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -44,7 +44,7 @@
     function HoleFaceDepth(p, panel, drill, fast, old) {
         var op = {type:UNKNOWN, side:'?', real:drill.Depth, diameter:drill.Diameter,
             mode:drill.DrillMode, nominal:old && old.Depth, panel:panel,
-            name:String(fast && fast.Name || ''), offset:null, issue:''};
+            name:String(fast && fast.Name || ''), offset:null, entryShift:null, issue:''};
         try {
             var dir = p.NToObject(drill.Direction), entry = p.ToObject(drill.Position);
             var z = Math.abs(dir.z);
@@ -78,8 +78,11 @@
                 var advance = dx*dir.x + dy*dir.y + dz*dir.z;
                 if (Math.hypot(axis.x-dir.x,axis.y-dir.y,axis.z-dir.z) <= 1e-5 &&
                     Math.hypot(dx-advance*dir.x,dy-advance*dir.y,dz-advance*dir.z) < EPS &&
-                    advance >= -EPS && near(old.Depth-advance,op.real)) {
-                    op.offset = Math.max(0,advance);
+                    Number.isFinite(advance)) {
+                    // Through cuts may stop at the opposite face. Even where a
+                    // nominal correction cannot be verified, keep the entry shift.
+                    op.entryShift=advance;
+                    if (advance>=-EPS && near(old.Depth-advance,op.real)) op.offset=Math.max(0,advance);
                 }
             }
         } catch (error) {
@@ -203,6 +206,24 @@
         }
         return found;
     }
+    // The identity map is valid only for this native drilling pass. FurnNew
+    // still independently checks the live definition before any write.
+    function cachedIndex(context,fast,old) {
+        if (!fast || !old) return -1;
+        var index=context.indices.get(fast);
+        if (!index) {
+            var holes=fast.Holes;
+            if (!holes || !Number.isSafeInteger(holes.Count) || holes.Count<0) return -1;
+            var count=holes.Count, items=get(holes,'Holes') || get(holes,'Items') || holes;
+            index=new Map();
+            for (var i=0;i<count;i++) {
+                var h=items[i];
+                if (h) index.set(h,index.has(h)?-1:i);
+            }
+            context.indices.set(fast,index);
+        }
+        return index.has(old) ? index.get(old) : -1;
+    }
     function recurse(obj, inherited, visible, context) {
         var selected=inherited || obj.Selected===true || obj.Highlighted===true;
         visible=visible && obj.Visible!==false;
@@ -226,17 +247,18 @@
         if (!info || !info.Holes) throw Error('G\u0103uriri indisponibile la '+panel.name);
         var holes=info.Holes;
         if (!Number.isSafeInteger(holes.Count) || holes.Count<0) throw Error('List\u0103 de g\u0103uriri incomplet\u0103 la '+panel.name);
-        for (var j=0;j<holes.Count;j++) {
-            var h=(get(holes,'Items') || holes)[j], fast=h.Fastener, old=get(h,'OldHole');
+        var items=get(holes,'Holes') || get(holes,'Items') || holes, count=holes.Count;
+        for (var j=0;j<count;j++) {
+            var h=items[j], fast=h.Fastener, old=get(h,'OldHole');
             if (!CheckHole(h,p)) throw Error('Panou receptor neconfirmat la '+panel.name);
-            var index=originalIndex(fast,old);
+            var index=cachedIndex(context,fast,old);
             var editable=index>=0 && fast.UID!=null && positive(old.Diameter) && Number.isFinite(old.Depth);
             var id=editable ? String(fast.UID)+'/'+index : 'unmapped/'+panel.uid+'/'+j;
             var source=context.sources.get(id);
             if (source && (source.old!==old || source.fast!==fast)) throw Error('Identitate duplicat\u0103 a g\u0103urii '+id);
             if (!source) {
                 source={id:id, fast:fast, index:index, old:old, diameter:old && old.Diameter,
-                    depth:old && old.Depth, outside:false, operations:[]};
+                    depth:old && old.Depth, mode:get(old,'DrillMode'), outside:false, operations:[]};
                 context.sources.set(id,source);
             }
             if (!entry.visible || (context.selection && !entry.selected &&
@@ -255,24 +277,52 @@
             source.operations.push(op);
         }
     }
-    // Group for display only. Preserve every native receiver and original index.
-    function configuration(op,source) {
-        function measure(value) {
-            return Number.isFinite(value) ? Math.round(value/EPS) : null;
+    // The factory name sometimes repeats the opening angle in a second
+    // clause. Only discard that repetition with a matching article line.
+    function articleIdentity(value) {
+        var lines=value.trim().replace(/\s*\r\n?|\n/g,'\n').split('\n');
+        var name=lines[0].replace(/\s+/g,' '), code=(lines[1]||'').trim();
+        if (lines.length===2 && /^[\w.-]*[1-9][\w.-]*$/.test(code)) {
+            var parts=name.split(/,\s+/), main=parts[0];
+            name=parts.filter(function(part,i) {
+                var angle=/^unghi de deschidere\s+(\d+(?:[.,]\d+)?\s*\u00b0)$/i.exec(part);
+                return !i || !angle || main.split(/\s+/).indexOf(angle[1])===-1;
+            }).join(', ');
         }
-        var rule=NUMINA.validate(op,NUMINA);
-        // Keep exact nominal definitions on each source. Only compare effective measurements
-        // where they change the process or the nominal correction.
-        return JSON.stringify([op.name.trim().replace(/\s+/g,' '),op.type,op.side,op.mode,
-            measure(source.diameter),measure(source.depth),measure(op.diameter),measure(op.panel.t),
-            op.panel.family || !!op.panel.mat,op.mode===2 ? measure(op.offset) : null,
-            op.mode===2 && op.offset===null ? measure(op.real) : null,
-            rule.status,rule.limit,rule.advice,op.issue,!!source.outside,!!source.special,source.index<0]);
+        return [name].concat(lines.slice(1)).join('\n');
+    }
+    function measure(value) {
+        return Number.isFinite(value) ? Math.round(value/EPS) : null;
+    }
+    function configuration(op,source,cache) {
+        var support=op.panel.family || normalized(op.panel.mat).split(/[,;]/)[0].trim();
+        var conditions=[op.type,op.side,op.mode,op.diameter,op.real,op.nominal,op.offset,
+            op.panel.t,support,op.cup,op.issue,source.diameter];
+        var signature=cache && JSON.stringify(conditions);
+        var rule=cache && cache.get(signature);
+        if (!rule) {
+            rule=NUMINA.validate(op,NUMINA);
+            if (cache) cache.set(signature,rule);
+        }
+        op.numina=rule;
+        // Keep feasibility, technological limits and the actual correction exact.
+        // Entries and real depths are range-tested separately, never chained by rounding.
+        return JSON.stringify([source.article || articleIdentity(op.name),op.type,op.side,op.mode,
+            measure(source.diameter),measure(source.depth),source.mode,measure(op.diameter),measure(op.panel.t),
+            support,op.offset===null,op.entryShift===null,Number.isFinite(op.real),rule.status,rule.limit,rule.advice,
+            op.issue,!!source.outside,!!source.special,source.index<0,source.operations.length>1]);
+    }
+    var TRANSFORM_NOISE_MM=0.001+1e-9;
+    function fits(row,op) {
+        // One micron is only a display tolerance on transformed measurements.
+        // Never bridge a process boundary or let an outlier extend the bucket.
+        return (!Number.isFinite(op.real) || Math.max(row.high,op.real)-Math.min(row.low,op.real)<=TRANSFORM_NOISE_MM) &&
+            (op.entryShift===null || Math.max(row.last,op.entryShift)-Math.min(row.first,op.entryShift)<=TRANSFORM_NOISE_MM);
     }
     function inventory() {
         if (typeof NewHoleDrilling!=='function') throw Error('BAZIS nu expune calculul nativ NewHoleDrilling.');
         var context={selection:Model.SelectionCount>0,panels:[],selectedFasteners:new Set(),
-            sources:new Map(),drilling:NewHoleDrilling()};
+            sources:new Map(),indices:new Map(),drilling:NewHoleDrilling()};
         var roots=Model.Objects || Model;
         if (!Number.isSafeInteger(Model.Count) || Model.Count<0) throw Error('Structura modelului este incomplet\u0103.');
         for (var i=0;i<Model.Count;i++) recurse(roots[i],false,true,context);
@@ -282,15 +332,28 @@
         context.drilling.AddFasteners(Model);
         context.drilling.DrillHoles();
         context.panels.forEach(function (entry) {OldPanel(entry,context);});
-        var groups=new Map();
+        var groups=new Map(), buckets=new Map(), rules=new Map(), names=new Map();
         context.sources.forEach(function (source) {
             source.operations.forEach(function (op) {
-                var key=configuration(op,source);
-                var row=groups.get(key);
+                if (!names.has(op.name)) names.set(op.name,articleIdentity(op.name));
+                source.article=names.get(op.name);
+                var key=configuration(op,source,rules);
+                var bucket=buckets.get(key);
+                if (!bucket) {bucket=[];buckets.set(key,bucket);}
+                var row=bucket.find(function (item){return fits(item,op);});
                 if (!row) {
-                    row={op:op,ops:[],sources:new Map(),draft:{diameter:'',depth:'',remove:false}};
-                    groups.set(key,row);
+                    row={op:op,ops:[],sources:new Map(),draft:{diameter:'',depth:'',remove:false},
+                        low:op.real,high:op.real,first:op.entryShift,last:op.entryShift};
+                    bucket.push(row);
+                    // The first native operation identifies the row throughout this session.
+                    row.key=JSON.stringify([source.id,op.panel.uid,op.index]);
+                    if (groups.has(row.key)) throw Error('Opera\u021bie nativ\u0103 duplicat\u0103.');
+                    groups.set(row.key,row);
                 }
+                row.low=Math.min(row.low,op.real);
+                row.high=Math.max(row.high,op.real);
+                row.first=Math.min(row.first,op.entryShift);
+                row.last=Math.max(row.last,op.entryShift);
                 row.ops.push(op);
                 row.sources.set(source.id,source);
             });
@@ -298,10 +361,9 @@
         // Stable native identity survives filtering, regrouped display order and profile changes.
         var drafts=new Map();
         groups.forEach(function (row) {
-            row.key=JSON.stringify(row.ops.map(function(x){return [x.source.id,x.panel.uid,x.index];}));
             drafts.set(row.key,row.draft);
         });
-        return {rows:Array.from(groups.values()),drafts:drafts,drilling:context.drilling,selection:context.selection};
+        return {rows:Array.from(groups.values()),byKey:groups,drafts:drafts,drilling:context.drilling,selection:context.selection};
     }
 
     // FurnNew collects requests before NewPanel writes anything. Never find a
@@ -383,7 +445,7 @@
         return name+'\n'+context+(op.type===THROUGH ? ' \u00b7 '+op.side : '');
     }
     function present(row, profile) {
-        var op=row.op, result=profile.validate(op,profile);
+        var op=row.op, result=profile===NUMINA && op.numina || profile.validate(op,profile);
         var warning=blocked(row);
         var info=result.advice;
         if (warning) info=warning+' '+info;
@@ -449,8 +511,10 @@ $choice=widget ([Windows.Forms.ComboBox]::new()) $bar '' 10 8 254 26
 $choice.DropDownStyle='DropDownList'
 foreach($p in $payload.profiles){[void]$choice.Items.Add($p.name)}
 $choice.SelectedIndex=$payload.profile
-$filter=widget ([Windows.Forms.CheckBox]::new()) $bar 'Afi\u0219eaz\u0103 doar neconformit\u0103\u021bile' 278 7 246 27
-$filter.Checked=$payload.filtered
+$filter=widget ([Windows.Forms.ComboBox]::new()) $bar '' 278 8 246 27
+$filter.DropDownStyle='DropDownList'
+$filter.Items.AddRange([object[]]@('Toate','Neconforme','Necesit\u0103 verificare','Conforme','Editate'))
+$filter.SelectedIndex=$payload.filter
 $rules=widget ([Windows.Forms.Button]::new()) $bar 'Reguli profil' 532 5 114 30
 $summary=widget ([Windows.Forms.Label]::new()) $bar '' 10 38 820 25
 $summary.Width=$bar.ClientSize.Width-(px 20)
@@ -528,14 +592,46 @@ for($i=0;$i -lt 10;$i++){
     [void]$grid.Columns.Add($col)
 }
 # No per-row controls. The visible list contains references to the original records.
-$state=@{view=@(); rebuilding=$false; result=$null; failure=$null; widths=''; profile=-1}
-# Rows share one native editor. No model calls, measuring or validation during painting.
-$grid.add_CellValueNeeded({
-    param($o,$e)
-    if($e.RowIndex -lt 0 -or $e.RowIndex -ge $state.view.Count){return}
-    $r=$state.view[$e.RowIndex]
-    $e.Value=$r.cells[$e.ColumnIndex]
-})
+$state=@{view=@();rebuilding=$false;result=$null;failure=$null;widths='';profile=-1;
+    sort=$payload.sort;down=$payload.descending;profileChanged=$false;stats='';groups=@();heads=@();
+    measure=@{};details=@{};edits=0;showing=$false}
+# Painting must not enter the PowerShell interpreter on every request.
+# Compile the virtual getter once, entirely in memory, over arrays of references.
+$matrix=[Collections.Generic.List[object[]]]::new()
+$ex=[Linq.Expressions.Expression]
+$senderArg=$ex::Parameter([object],'sender')
+$cellArg=$ex::Parameter([Windows.Forms.DataGridViewCellValueEventArgs],'cell')
+$table=$ex::Constant($matrix)
+$ri=$ex::Property($cellArg,'RowIndex')
+$ci=$ex::Property($cellArg,'ColumnIndex')
+$valid=$ex::AndAlso($ex::GreaterThanOrEqual($ri,$ex::Constant(0)),$ex::LessThan($ri,$ex::Property($table,'Count')))
+$read=$ex::Call($table,$matrix.GetType().GetMethod('get_Item'),[Linq.Expressions.Expression[]]@($ri))
+$assign=$ex::Assign($ex::Property($cellArg,'Value'),$ex::ArrayIndex($read,$ci))
+$signature=[Windows.Forms.DataGridViewCellValueEventHandler]
+$getter=$ex::Lambda($signature,$ex::IfThen($valid,$assign),[Linq.Expressions.ParameterExpression[]]@($senderArg,$cellArg)).Compile()
+$grid.add_CellValueNeeded($getter)
+$buffer=$grid.GetType().GetProperty('DoubleBuffered',[Reflection.BindingFlags]'Instance,NonPublic')
+if($null -ne $buffer){$buffer.SetValue($grid,$true,$null)}
+function isEdited($r) {
+    if($r.cells[7]){return $true}
+    foreach($n in $r.cells[8],$r.cells[9]){
+        if($n -and $n.Trim() -and $n.Trim() -notmatch '^(?:0+(?:[.,]0*)?|[.,]0+)$'){return $true}
+    }
+    return $false
+}
+function updateSummary {
+    $summary.Text=$state.stats+'   \u00b7   '+$state.edits+' editate'
+}
+function remember($r) {
+    $changed=isEdited $r
+    if($r.edited -eq $changed){return}
+    $r.edited=$changed
+    if($changed){$state.edits++}else{$state.edits--}
+    updateSummary
+    # Row removal while the virtual editor is committing would reuse the
+    # current display index. Defer leaving the Edited view until focus moves.
+    if(!$changed -and $filter.SelectedIndex -eq 4){$state.prune=$true}
+}
 $grid.add_CellBeginEdit({
     param($o,$e)
     if($state.rebuilding -or $e.RowIndex -lt 0 -or $e.RowIndex -ge $state.view.Count){$e.Cancel=$true;return}
@@ -549,6 +645,7 @@ $grid.add_CellValuePushed({
     if($r.heading -or $r.locked){return}
     if($e.ColumnIndex -eq 7){$r.cells[7]=[bool]$e.Value}
     else{$r.cells[$e.ColumnIndex]=[string]$e.Value}
+    remember $r
 })
 $grid.add_CurrentCellDirtyStateChanged({
     if($grid.IsCurrentCellDirty -and $grid.CurrentCell.ColumnIndex -eq 7){
@@ -566,6 +663,7 @@ function finishInput {
     if(!$grid.EndEdit()){throw ('Nu s-a putut \u00eencheia editarea c\u00e2mpului activ. '+$state.failure)}
     if($null -ne $pending -and $index -ge 8 -and !$owner.locked -and !$owner.heading){
         $owner.cells[$index]=[string]$pending
+        remember $owner
     }
 }
 $grid.add_DataError({
@@ -591,95 +689,214 @@ $grid.add_CellContentClick({
         $box.ScrollBars='Vertical'
         $box.Dock='Fill'
         $box.Font=$form.Font
-        $box.Text=($r.details+[Environment]::NewLine+$r.profiles[$state.profile].details) -replace '\\r?\\n',[Environment]::NewLine
-        $box.SelectionStart=0
+        $box.Text='Se \u00eencarc\u0103 detaliile\u2026'
         $info.Controls.Add($box)
-        [void]$info.ShowDialog($form)
+        $key=[string]$r.key
+        $probe=[Windows.Forms.Timer]::new()
+        $probe.Interval=90
+        $req=[IO.Path]::Combine($job,'details.req')
+        $tempReq=$req+'.part'
+        $response=[IO.Path]::Combine($job,'details.txt')
+        $begin=[DateTime]::UtcNow
+        $probe.add_Tick({
+            if(!$state.details.ContainsKey($key) -and [IO.File]::Exists($response)){
+                $body=[IO.File]::ReadAllText($response,$utf)
+                [IO.File]::Delete($response)
+                $cut=$body.IndexOf([char]10)
+                if($cut -gt 0){$state.details.Clear();$state.details[$body.Substring(0,$cut)]=$body.Substring($cut+1)}
+            }
+            if($state.details.ContainsKey($key)){
+                $probe.Stop()
+                $v=$r.profiles[$state.profile]
+                $box.Text=($state.details[$key]+[Environment]::NewLine+$v.limit+[Environment]::NewLine+$v.status+[Environment]::NewLine+$v.advice) -replace '\\r?\\n',[Environment]::NewLine
+                $box.SelectionStart=0
+            } elseif(([DateTime]::UtcNow-$begin).TotalSeconds -gt 6){
+                $probe.Stop()
+                $box.Text='Detalii indisponibile: BAZIS nu a r\u0103spuns \u00een timp util.'
+            } elseif(![IO.File]::Exists($req)){
+                [IO.File]::WriteAllText($tempReq,$key,$utf)
+                [IO.File]::Move($tempReq,$req)
+            }
+        })
+        try {
+            $probe.Start()
+            [void]$info.ShowDialog($form)
+        } finally {$probe.Dispose()}
     } finally {$info.Dispose()}
 })
+# Reuse wrapped heights, including for previously hidden rows. A resize of
+# the form that only changes height needs no text measurement.
+$flags=[Windows.Forms.TextFormatFlags]'WordBreak,NoPrefix,TextBoxControl'
+$one=px 41
+$band=px 27
+$pad=px 8
+$gap=px 12
 function sizeRows {
-    if($state.rebuilding -or $grid.RowCount -eq 0){return}
-    $signature=($grid.Columns | ForEach-Object {$_.Width}) -join ','
+    if($state.rebuilding -or !$state.view.Count){return}
+    $widths=foreach($k in 0,3,4,5){$grid.Columns[$k].Width}
+    $signature=$widths -join ':'
     if($state.widths -eq $signature){return}
     $state.widths=$signature
     $grid.SuspendLayout()
     try {
-        $flags=[Windows.Forms.TextFormatFlags]'WordBreak,NoPrefix,TextBoxControl'
+        $sizes=@{}
+        $kinds=0,3,4,5
+        for($n=0;$n -lt 4;$n++){
+            $sizes[$kinds[$n]]=[Drawing.Size]::new([Math]::Max(12,$widths[$n]-$gap),32000)
+        }
         for($i=0;$i -lt $state.view.Count;$i++){
             $r=$state.view[$i]
-            $h=px 41
-            if($r.heading){$h=px 27}
-            else {
-                foreach($k in 0,3,4,5){
-                    $size=[Drawing.Size]::new([Math]::Max(12,$grid.Columns[$k].Width-(px 12)),32000)
-                    $measured=[Windows.Forms.TextRenderer]::MeasureText([string]$r.cells[$k],$form.Font,$size,$flags)
-                    $h=[Math]::Max($h,$measured.Height+(px 8))
+            if($r.heading){$r.line.Height=$band;continue}
+            $h=$one
+            foreach($k in $kinds){
+                $cache=$state.measure[$k]
+                $bounds=$sizes[$k]
+                if($cache.width -ne $bounds.Width){$cache.heights.Clear();$cache.width=$bounds.Width}
+                $text=[string]$r.cells[$k]
+                $value=0
+                if(!$cache.heights.TryGetValue($text,[ref]$value)){
+                    $value=[Windows.Forms.TextRenderer]::MeasureText($text,$form.Font,$bounds,$flags).Height+$pad
+                    $cache.heights[$text]=$value
                 }
+                if($value -gt $h){$h=$value}
             }
-            if($grid.Rows[$i].Height -ne $h){$grid.Rows[$i].Height=$h}
+            if($r.line.Height -ne $h){$r.line.Height=$h}
         }
     } finally {$grid.ResumeLayout()}
+}
+foreach($k in 0,3,4,5){$state.measure[$k]=@{width=0;heights=[Collections.Generic.Dictionary[string,int]]::new()}}
+$sortCols=@(0,1,2,4,6)
+foreach($i in $sortCols){$grid.Columns[$i].SortMode='Programmatic'}
+$groups=@()
+$heads=@()
+foreach($name in $payload.groups){
+    $groups+=,([Collections.Generic.List[object]]::new())
+    $heads+=@{heading=$true;cells=@($name,'','','','','','','','','');line=$null}
+}
+foreach($r in $payload.rows){
+    $groups[$r.group].Add($r)
+    $r | Add-Member -NotePropertyMembers @{edited=[bool](isEdited $r);line=$null;viewProfile=-1;statusOrder=0}
+    if($r.edited){$state.edits++}
+}
+$colors=@([Drawing.Color]::MistyRose,[Drawing.Color]::LemonChiffon,[Drawing.Color]::Honeydew,[Drawing.Color]::WhiteSmoke)
+function orderGroups {
+    $items=[Collections.Generic.List[object]]::new()
+    foreach($set in $groups){
+        if(!$set.Count){continue}
+        $property=switch($state.sort){
+            0 {'sortName'}
+            1 {'dia'}
+            2 {'dep'}
+            4 {'statusOrder'}
+            6 {'count'}
+            default {'order'}
+        }
+        if($state.sort -eq -1){$items.AddRange($set)}
+        else {
+            $by=@{Expression=$property;Descending=$state.down}
+            $items.AddRange([object[]]@($set | Sort-Object -Property $by,order -Culture ro-RO))
+        }
+    }
+    $state.ordered=$items
 }
 function refreshView {
     if($state.rebuilding){return}
     finishInput
     $state.rebuilding=$true
+    $state.prune=$false
     $grid.SuspendLayout()
     try {
-        $state.profile=$choice.SelectedIndex
-        $state.widths=''
+        $profile=$choice.SelectedIndex
+        $mode=$filter.SelectedIndex
+        $newProfile=$state.profile -ne $profile
+        if($newProfile){
+            $state.profile=$profile
+            $total=0
+            $bad=0
+            $check=0
+            foreach($r in $payload.rows){
+                $v=$r.profiles[$profile]
+                $total+=$r.count
+                if($v.bad){$bad+=$r.count}
+                if($v.review){$check+=$r.count}
+                $r.cells[3]=$v.limit
+                $r.cells[4]=$v.status
+                $r.cells[5]=$v.advice
+                $r.statusOrder=$v.rank
+            }
+            $state.totals=$payload.scope+'   \u00b7   '+$total+' g\u0103uriri pe panouri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat'
+        }
+        if(!$state.ordered -or ($newProfile -and $state.sort -eq 4)){orderGroups}
         $view=[Collections.Generic.List[object]]::new()
         $last=-1
-        $total=0
-        $bad=0
-        $check=0
         $shown=0
-        $grid.CurrentCell=$null
-        $grid.RowCount=0
-        foreach($r in $payload.rows){
-            $v=$r.profiles[$state.profile]
-            $total+=$r.count
-            if($v.bad){$bad+=$r.count}
-            if($v.review){$check+=$r.count}
-            if($filter.Checked -and !$v.bad){continue}
-            if($last -ne $r.group){
-                $last=$r.group
-                $view.Add(@{heading=$true;cells=@($payload.groups[$last],'','','','','','','','','')})
+        foreach($r in $state.ordered){
+            if($mode -gt 0){
+                $rank=$r.statusOrder
+                if(($mode -eq 1 -and $rank -ne 0) -or ($mode -eq 2 -and $rank -ne 1) -or
+                   ($mode -eq 3 -and $rank -ne 2) -or ($mode -eq 4 -and !$r.edited)){continue}
             }
-            $r.cells[3]=$v.limit
-            $r.cells[4]=$v.status
-            $r.cells[5]=$v.advice
+            if($r.group -ne $last){
+                $last=$r.group
+                $view.Add($heads[$last])
+            }
             $view.Add($r)
             $shown++
         }
+        $grid.CurrentCell=$null
+        $grid.Rows.Clear()
+        $matrix.Clear()
         $state.view=$view
-        $grid.RowCount=$view.Count
-        for($i=0;$i -lt $view.Count;$i++){
-            $r=$view[$i]
-            $line=$grid.Rows[$i]
-            if($r.heading){
-                $line.ReadOnly=$true
-                $line.DefaultCellStyle.BackColor=[Drawing.Color]::FromArgb(213,226,237)
-                $line.DefaultCellStyle.ForeColor=[Drawing.Color]::FromArgb(27,58,87)
-                $line.Cells[6]=[Windows.Forms.DataGridViewTextBoxCell]::new()
-                $line.Cells[7]=[Windows.Forms.DataGridViewTextBoxCell]::new()
-            } else {
-                $v=$r.profiles[$state.profile]
-                $line.Cells[4].Style.BackColor=if($v.bad){[Drawing.Color]::MistyRose}
-                    elseif($v.review){[Drawing.Color]::LemonChiffon}
-                    elseif($v.pass){[Drawing.Color]::Honeydew}
-                    else{[Drawing.Color]::WhiteSmoke}
-                if($r.locked){$line.DefaultCellStyle.ForeColor=[Drawing.Color]::DimGray}
+        $native=[Collections.Generic.List[Windows.Forms.DataGridViewRow]]::new()
+        foreach($r in $view){
+            $matrix.Add($r.cells)
+            if($null -eq $r.line){
+                $line=[Windows.Forms.DataGridViewRow]::new()
+                $line.CreateCells($grid)
+                $r.line=$line
+                if($r.heading){
+                    $line.Cells[6]=[Windows.Forms.DataGridViewTextBoxCell]::new()
+                    $line.Cells[7]=[Windows.Forms.DataGridViewTextBoxCell]::new()
+                    $line.DefaultCellStyle.BackColor=[Drawing.Color]::FromArgb(213,226,237)
+                    $line.DefaultCellStyle.ForeColor=[Drawing.Color]::FromArgb(27,58,87)
+                } elseif($r.locked){$line.DefaultCellStyle.ForeColor=[Drawing.Color]::DimGray}
             }
+            if(!$r.heading -and $r.viewProfile -ne $profile){
+                $r.line.Cells[4].Style.BackColor=$colors[$r.statusOrder]
+                $r.viewProfile=$profile
+            }
+            $native.Add($r.line)
         }
-        $summary.Text=$payload.scope+'   \u00b7   '+$total+' g\u0103uriri pe panouri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$shown+' r\u00e2nduri afi\u0219ate'
+        if($native.Count){$grid.Rows.AddRange($native.ToArray())}
+        $state.stats=$state.totals+'   \u00b7   '+$shown+' r\u00e2nduri afi\u0219ate'
+        updateSummary
     } finally {$state.rebuilding=$false;$grid.ResumeLayout()}
     sizeRows
-    $grid.Invalidate()
 }
+$grid.add_ColumnHeaderMouseClick({
+    param($o,$e)
+    $c=$e.ColumnIndex
+    if($c -notin $sortCols -or $e.Button -ne 'Left' -or $state.rebuilding){return}
+    finishInput
+    $state.down=$c -eq $state.sort -and !$state.down
+    $state.sort=$c
+    $state.ordered=$null
+    foreach($k in $sortCols){$grid.Columns[$k].HeaderCell.SortGlyphDirection='None'}
+    $grid.Columns[$c].HeaderCell.SortGlyphDirection=if($state.down){'Descending'}else{'Ascending'}
+    refreshView
+})
 $rules.add_Click({[void][Windows.Forms.MessageBox]::Show($form,($payload.profiles[$choice.SelectedIndex].rules -join ([Environment]::NewLine+[Environment]::NewLine)),'Reguli profil')})
 $choice.add_SelectedIndexChanged({refreshView})
-$filter.add_CheckedChanged({refreshView})
+$filter.add_SelectedIndexChanged({refreshView})
+$grid.add_RowLeave({
+    if($state.prune -and !$state.rebuilding){
+        [void]$grid.BeginInvoke([Action]{
+            if($state.prune -and !$form.IsDisposed -and $filter.SelectedIndex -eq 4){
+                refreshView
+            }
+        })
+    }
+})
 $form.add_ResizeEnd({sizeRows})
 
 $timer=[Windows.Forms.Timer]::new()
@@ -693,6 +910,7 @@ $apply.add_Click({
     }
     $edits=[Collections.Generic.List[object]]::new()
     foreach($r in $payload.rows){
+        if(!$r.edited){continue}
         $d=([string]$r.cells[8]).Trim()
         $z=([string]$r.cells[9]).Trim()
         $remove=[bool]$r.cells[7]
@@ -700,14 +918,14 @@ $apply.add_Click({
         if(!$remove){
             foreach($n in $d,$z){
                 if($n -and $n -notmatch '^(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$'){
-                    [void][Windows.Forms.MessageBox]::Show($form,($r.details.Split([char]10)[0]+' \u2013 introdu valori numerice nenegative \u00een mm: '+$n),'Verific\u0103 valoarea')
+                    [void][Windows.Forms.MessageBox]::Show($form,($r.cells[0].Split([char]10)[0]+' \u2013 introdu valori numerice nenegative \u00een mm: '+$n),'Verific\u0103 valoarea')
                     return
                 }
             }
         }
         $edits.Add(@{key=$r.key;diameter=$d;depth=$z;remove=$remove})
     }
-    $state.result=@{profile=$choice.SelectedIndex;filtered=$filter.Checked;edits=$edits.ToArray()}
+    $state.result=@{profile=$choice.SelectedIndex;filtered=($filter.SelectedIndex -ne 0);filter=$filter.SelectedIndex;sort=$state.sort;descending=$state.down;edits=$edits.ToArray()}
     $form.DialogResult='OK'
 })
 # Report readiness from the message pump, not just from process creation.
@@ -761,43 +979,50 @@ if([IO.Directory]::Exists($job)){
 }
 `;
 
+    // Only the requested group is expanded. Native references and exact
+    // unrounded measurements stay in the BAZIS action until it finishes.
+    function describe(row) {
+        var op=row.op, names=Array.from(new Set(row.ops.map(function(x){return x.name;})));
+        return [names.join(' / ').replace(/\r\n?/g,'\n'),op.type+' / '+op.side,
+            '\u00d8 nominal '+mm(op.source.diameter)+' mm \u00b7 Ad. nominal\u0103 '+mm(op.source.depth)+' mm',
+            'Defini\u021bii distincte: '+row.sources.size+' \u00b7 Opera\u021bii: '+row.ops.length,
+            row.ops.map(function(x){
+                var src=x.source;
+                return [x.panel.name+' ['+x.panel.uid+']',src.id,x.panel.mat,mm(x.panel.t)+' mm',
+                    'mod '+x.mode,src.special?'profil special':src.outside?'selec\u021bie par\u021bial\u0103':'',
+                    'p\u0103trundere '+mm(x.real)+' mm',x.entryShift===null?'origine incert\u0103':'decalaj '+mm(x.entryShift)+' mm',x.issue
+                ].filter(Boolean).join(' \u00b7 ');
+            }).join('\n')
+        ].join('\n');
+    }
     function gridData(data) {
         var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
-        var rows=data.rows.map(function (row) {
+        function finite(n){return Number.isFinite(n)?n:Number.MAX_VALUE;}
+        var rows=data.rows.map(function (row,order) {
             var op=row.op, views=profiles.map(function(p) {
                 var v=present(row,p);
                 return {limit:v.cols[3].replace(/\//g,'/ '),status:v.status,advice:v.cols[5],
                     bad:v.status===FAIL,review:v.status===REVIEW,pass:v.status===OK,
-                    details:[v.cols[3],v.status,v.cols[5]].join('\n')};
+                    rank:v.status===FAIL?0:v.status===REVIEW?1:v.status===OK?2:3};
             });
-            var full=Array.from(new Set(row.ops.map(function(x){return x.name;}))).join(' / ');
             var lines=title(row).split('\n'), name=lines[0].replace(/\s+/g,' ');
             if (name.length>45) name=name.slice(0,34).trim()+'\u2026'+name.slice(-10);
-            var details=[full,op.type+' / '+op.side,
-                '\u00d8 nominal '+mm(op.source.diameter)+' mm \u00b7 Ad. nominal\u0103 '+mm(op.source.depth)+' mm',
-                'Defini\u021bii distincte: '+row.sources.size+' \u00b7 Opera\u021bii: '+row.ops.length,
-                row.ops.map(function(x){
-                    var src=x.source;
-                    return [x.panel.name+' ['+x.panel.uid+']',src.id,x.panel.mat,mm(x.panel.t)+' mm',
-                        'mod '+x.mode,src.special?'profil special':src.outside?'selec\u021bie par\u021bial\u0103':'',
-                        'p\u0103trundere '+mm(x.real)+' mm',x.offset===null?'origine incert\u0103':'decalaj '+mm(x.offset)+' mm',x.issue
-                    ].filter(Boolean).join(' \u00b7 ');
-                }).join('\n')
-            ].join('\n');
             return {key:row.key,group:kinds.indexOf(op.type),count:row.ops.length,heading:false,
-                profiles:views,details:details,locked:!!blocked(row),
+                order:order,sortName:op.name.trim().replace(/\s+/g,' '),
+                dia:finite(op.source.diameter),dep:finite(op.source.depth),
+                profiles:views,locked:!!blocked(row),
                 cells:[name+'\n'+lines[1],mm(op.source.diameter),mm(op.source.depth),'','','',
                     row.ops.length+' \u00b7 Detalii',row.draft.remove,row.draft.diameter,row.draft.depth]};
         });
-        rows.sort(function(a,b){return a.group-b.group;});
-        return {scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,
+        rows.sort(function(a,b){return a.group-b.group || a.order-b.order;});
+        return {scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,filter:0,sort:-1,descending:false,
             profiles:profiles.map(function(p){return {name:p.name,rules:p.rules};}),
             headers:['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
                      'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'],rows:rows};
     }
     // BAZIS drives this action via timers. A session owns only its own child
-    // and four local data files. No native object is passed to the dialog.
-    function dialog(payload,done) {
+    // and its local data files. No native object is passed to the dialog.
+    function dialog(payload,done,lookup) {
         var cp=require('child_process'), fs=require('fs'), path=require('path');
         var exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
         var base=process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Temp') : require('os').tmpdir();
@@ -805,10 +1030,12 @@ if([IO.Directory]::Exists($job)){
         var dir=fs.mkdtempSync(path.join(base,'paic-eg-'));
         var input=path.join(dir,'inventory.json'), phase=path.join(dir,'phase');
         var answer=path.join(dir,'answer.json'), part=path.join(dir,'answer.part');
+        var request=path.join(dir,'details.req'), readyInfo=path.join(dir,'details.txt');
+        var inputPart=request+'.part', outputPart=readyInfo+'.part';
         var child=null, timer=null, closed=false, exited=false, fault=null;
-        var started=Date.now(), ready=false, stage='lansare PowerShell', published=0;
+        var started=Date.now(), heartbeat=0, ready=false, stage='lansare PowerShell', published=0;
         function clean() {
-            [input,phase,part,answer].forEach(function(f) {
+            [input,phase,answer,part,request,readyInfo,inputPart,outputPart].forEach(function(f) {
                 try {fs.unlinkSync(f);} catch (_) {}
             });
             try {fs.rmdirSync(dir);} catch (_) {}
@@ -834,9 +1061,18 @@ if([IO.Directory]::Exists($job)){
             try {
                 var now=Date.now();
                 if (fault) throw fault;
-                if (fs.existsSync(phase)) {
+                if (!ready && fs.existsSync(phase)) {
                     stage=fs.readFileSync(phase,'utf8').replace(/^\uFEFF/,'').trim() || stage;
                     if (stage==='shown') ready=true;
+                }
+                // The detail request contains a display key, never a path or code.
+                if (ready && !exited && fs.existsSync(request) && !fs.existsSync(readyInfo) && !fs.existsSync(answer)) {
+                    var requested=fs.readFileSync(request,'utf8').replace(/^\ufeff/,'');
+                    var content=lookup.get(requested);
+                    if (!content) throw Error('R\u00e2ndul cerut nu mai exist\u0103.');
+                    fs.writeFileSync(outputPart,requested+'\n'+describe(content),{flag:'wx',encoding:'utf8'});
+                    fs.renameSync(outputPart,readyInfo);
+                    fs.unlinkSync(request);
                 }
                 if (fs.existsSync(answer)) {
                     if (!published) published=now;
@@ -854,10 +1090,13 @@ if([IO.Directory]::Exists($job)){
                     throw Error('Procesul s-a \u00eenchis f\u0103r\u0103 r\u0103spuns. Cod '+child.exitCode+'.');
                 } else if (!ready && now-started>30000) {
                     throw Error('Fereastra nu a confirmat afi\u0219area \u00een 30 s.');
-                } else if (ready && now-fs.statSync(phase).mtimeMs>20000) {
-                    throw Error('Fereastra nu mai r\u0103spunde de 20 s.');
+                } else if (ready && now>=heartbeat) {
+                    heartbeat=now+1000;
+                    if (now-fs.statSync(phase).mtimeMs>20000) {
+                        throw Error('Fereastra nu mai r\u0103spunde de 20 s.');
+                    }
                 }
-                if (!reply) {timer=setTimeout(poll,ready?250:125);return;}
+                if (!reply) {timer=setTimeout(poll,ready?180:125);return;}
             } catch (e) {
                 complete(Error('Editor Windows ('+(ready?'dialog activ':stage)+'): '+String(e.message || e)));
                 return;
@@ -878,7 +1117,9 @@ if([IO.Directory]::Exists($job)){
         return release;
     }
     function reviewReply(data,payload,reply) {
-        if (!reply || !Array.isArray(reply.edits) || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean') {
+        if (!reply || !Array.isArray(reply.edits) || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean' ||
+            !Number.isSafeInteger(reply.filter) || reply.filter<0 || reply.filter>4 ||
+            [-1,0,1,2,4,6].indexOf(reply.sort)<0 || typeof reply.descending!=='boolean') {
             throw Error('R\u0103spuns incomplet al editorului.');
         }
         var seen=new Set();
@@ -908,6 +1149,9 @@ if([IO.Directory]::Exists($job)){
         } catch(error) {alert(String(error.message || error));}
         payload.profile=reply.profile;
         payload.filtered=reply.filtered;
+        payload.filter=reply.filter;
+        payload.sort=reply.sort;
+        payload.descending=reply.descending;
         payload.rows.forEach(function(r){
             var draft=data.drafts.get(r.key);
             r.cells[7]=draft.remove;
@@ -965,7 +1209,7 @@ if([IO.Directory]::Exists($job)){
                         NewPanel(plan);
                         finish(false);
                     });
-                });
+                },data.byKey);
             }
             open();
         }
