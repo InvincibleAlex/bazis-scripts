@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.1 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.2 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // Pastram selectia ierarhica, grupele, formularul NewForm si dezactivarea \u00d80 / 0.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -111,9 +111,12 @@
         validate:function () { return {status:'Liber',limit:'F\u0103r\u0103 restric\u021bii',advice:'',notes:[]}; }}];
 
     function recommendation(op, target) {
-        var label = '\u00d8'+mm(op.diameter)+' \u00d7 '+mm(target)+' mm';
-        if (op.offset === null) return label+' efectiv, verific\u0103 originea';
-        return label+(near(op.offset,0) ? '' : ' \u00b7 nominal '+mm(op.offset+target));
+        if (!Number.isFinite(op.offset) || !positive(op.nominal) ||
+            !near(op.nominal-op.offset,op.real) || !positive(op.source.diameter) ||
+            !near(op.source.diameter,op.diameter)) {
+            return 'Verific\u0103 manual ad\u00e2ncimea nominal\u0103 \u0219i originea.';
+        }
+        return '\u00d8'+mm(op.source.diameter)+' \u00d7 '+mm(op.offset+target)+' mm';
     }
     function validateNumina(op, profile) {
         profile=profile || NUMINA;
@@ -173,7 +176,7 @@
             if (target!==null) {
                 notes.push('Ad\u00e2ncime efectiv\u0103 \u00een afara limitei');
                 if (!errors.length && !op.issue) errors.push(recommendation(op,target));
-                else errors.push('Verific\u0103 ad\u00e2ncimea efectiv\u0103 de '+mm(depth)+' mm');
+                else errors.push('Verific\u0103 manual ad\u00e2ncimea nominal\u0103');
             }
         }
         if (op.issue) limits.push('verificare geometrie');
@@ -258,9 +261,12 @@
             return Number.isFinite(value) ? Math.round(value/EPS) : null;
         }
         var rule=NUMINA.validate(op,NUMINA);
+        // Keep exact nominal definitions on each source. Only compare effective measurements
+        // where they change the process or the nominal correction.
         return JSON.stringify([op.name.trim().replace(/\s+/g,' '),op.type,op.side,op.mode,
-            measure(source.diameter),measure(source.depth),measure(op.diameter),measure(op.real),
-            measure(op.panel.t),op.panel.family || !!op.panel.mat,measure(op.offset),
+            measure(source.diameter),measure(source.depth),measure(op.diameter),measure(op.panel.t),
+            op.panel.family || !!op.panel.mat,op.mode===2 ? measure(op.offset) : null,
+            op.mode===2 && op.offset===null ? measure(op.real) : null,
             rule.status,rule.limit,rule.advice,op.issue,!!source.outside,!!source.special,source.index<0]);
     }
     function inventory() {
@@ -289,7 +295,13 @@
                 row.sources.set(source.id,source);
             });
         });
-        return {rows:Array.from(groups.values()),drilling:context.drilling,selection:context.selection};
+        // Stable native identity survives filtering, regrouped display order and profile changes.
+        var drafts=new Map();
+        groups.forEach(function (row) {
+            row.key=JSON.stringify(row.ops.map(function(x){return [x.source.id,x.panel.uid,x.index];}));
+            drafts.set(row.key,row.draft);
+        });
+        return {rows:Array.from(groups.values()),drafts:drafts,drilling:context.drilling,selection:context.selection};
     }
 
     // FurnNew collects requests before NewPanel writes anything. Never find a
@@ -389,27 +401,26 @@
         var info=result.advice;
         if (warning) info=warning+' '+info;
         if (Array.from(row.sources.values()).some(function(s){return s.operations.length>1;})) info+=' Defini\u021bie comun\u0103 mai multor opera\u021bii.';
-        var depth=mm(op.real);
-        if (Number.isFinite(op.nominal) && !near(op.nominal,op.real)) depth+='\nnom. '+mm(op.nominal);
-        return {row:row,status:result.status,cols:[title(row),mm(op.source.diameter || op.diameter),
+        var depth=mm(op.source.depth);
+        return {row:row,status:result.status,cols:[title(row),mm(op.source.diameter),
             depth,result.limit,result.status,info.trim() || '\u2014',String(row.ops.length)]};
     }
 
     // Native NUMINA form: keep NewForm, grouped absolute layouts and explicit OK/Cancel.
     function FurnGroupMenu(data) {
-        var win=NewForm(), props=win.Properties, page=0, busy=false, accepted=false;
-        var pageSize=7, current=[], slots=[], heads=[], groups=[];
+        var win=NewForm(), props=win.Properties, busy=false, accepted=false;
+        var slots=[], heads=[], groups=[];
         var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
-        var widths=[230,66,90,188,121,212,59,58,66,82];
+        var widths=[228,74,87,176,112,214,65,58,70,80];
         var headers=['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
                      'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'];
         var left=10, xs=widths.map(function (w) {var x=left;left+=w+4;return x;});
         win.Caption='PAIC \u2013 Editor g\u0103uri';
-        win.Width=left+35;
+        win.Width=left+52;
         win.Height=666;
         win.Resizable=true;
         win.Dockable=false;
-        win.Scrollable=true;
+        win.Scrollable=false;
         win.OKButton=true;
         win.OKButtonCaption='Aplic\u0103';
         win.CancelButton=true;
@@ -435,144 +446,192 @@
         filter.Value=false;
         function active() {return profiles[profileBox.ItemIndex] || profiles[0];}
         button(props,'Reguli profil',584,5,121,function(){alert(active().name+'\n\n'+active().rules.join('\n\n'));});
-        var prev=button(props,'\u00cenapoi',711,5,81,function(){changePage(-1);});
-        var next=button(props,'\u00cenainte',797,5,83,function(){changePage(1);});
-        var pageInfo=label(props,'Pagina',890,6,224,25);
-        var summary=label(props,'Inventar',9,35,left-12,22);
-        label(props,'Ad. actual\u0103 = p\u0103trundere efectiv\u0103 \u00een mm. \u00d8 nou \u0219i Ad. nou\u0103 modific\u0103 defini\u021bia nominal\u0103. C\u00e2mp gol = p\u0103streaz\u0103. \u0218terge = dezactivare \u00d80 \u00d7 0.',9,56,left-12,23);
+        var summary=label(props,'Inventar',9,35,left-12,21);
+        label(props,'Valorile actuale \u0219i noi sunt nominale, \u00een mm. C\u00e2mp gol = p\u0103streaz\u0103. \u0218terge = dezactivare \u00d80 \u00d7 0.',9,55,left-12,21);
+        var body=place(props.NewGroup(''),0,102,left+23,465);
+        body.Scrollable=true;
+        var grid=0xBCB6AD;
+        function line(parent,color) {
+            var c=label(parent,'',0,0,1,1);
+            c.BackColor=color;
+            return c;
+        }
+        function alignment(i) {
+            return i===0 || i===3 || i===5 ? AlignmentType.Left : AlignmentType.Center;
+        }
         headers.forEach(function (h,i) {
-            var heading=label(props,h,xs[i],81,widths[i],22);
-            heading.Alignment=AlignmentType.Center;
+            var heading=label(props,h,xs[i],77,widths[i],23);
+            heading.Alignment=alignment(i);
+            heading.BackColor=0xEEEAE6;
+            place(line(props,grid),xs[i]-2,77,1,24);
         });
-        kinds.forEach(function (name) {heads.push(label(props,name,8,105,left-10,21));});
+        place(line(props,grid),left-2,77,1,24);
+        place(line(props,0x806B56),xs[0]-2,100,left-9,2);
+        kinds.forEach(function (name) {
+            var head=label(body,name,8,18,left-10,21);
+            head.BackColor=0xEBDCCF;
+            heads.push(head);
+        });
+        // Each native field keeps one owner until the dialog closes.
+        var focused=null, validating=false;
         function readRow(slot) {
-            if (busy || !slot.row) return;
-            var draft=slot.row.draft;
-            draft.diameter=String(slot.dia.Value);
-            draft.depth=String(slot.depth.Value);
+            if (busy || !slot.shown) return;
+            var draft=data.drafts.get(slot.row.key);
             draft.remove=!!slot.remove.Value;
+            if (!draft.remove) {
+                draft.diameter=String(slot.dia.Value);
+                draft.depth=String(slot.depth.Value);
+            }
             var enabled=!draft.remove && !blocked(slot.row);
             if (slot.dia.Enabled!==enabled) slot.dia.Enabled=enabled;
             if (slot.depth.Enabled!==enabled) slot.depth.Enabled=enabled;
         }
-        function flush() {slots.forEach(readRow);}
-        function input(slot) {
-            // ScriptStringProperty.Value retains comma and dot. Read on blur and
-            // again on Apply, independently of numeric editor Enter events.
-            var field=place(props.NewString('',''),0,0,60,24);
-            field.OnChange=field.OnValueChange=field.OnDeactivate=function () {readRow(slot);};
+        function flush() {
+            if (busy || validating) return;
+            validating=true;
+            try {
+                if (focused && typeof focused.Validate==='function') focused.Validate();
+                if (typeof body.Validate==='function') body.Validate();
+                else if (typeof props.Validate==='function') props.Validate();
+                slots.forEach(readRow);
+            } finally {validating=false;}
+        }
+        function input(slot,key) {
+            var field=place(body.NewString('',slot.row.draft[key]),0,0,60,24);
+            function save() {
+                if (!busy && slot.shown) slot.row.draft[key]=String(field.Value);
+            }
+            field.OnActivate=function () {focused=field;};
+            field.OnChange=field.OnValueChange=save;
+            field.OnDeactivate=function () {
+                if (!busy && !validating && typeof field.Validate==='function') {
+                    validating=true;
+                    try {field.Validate();} finally {validating=false;}
+                }
+                save();
+                if (focused===field) focused=null;
+            };
             return field;
         }
         function detail(slot) {
+            flush();
             var row=slot.row, op=row.op, result=active().validate(op,active());
-            alert([op.name,op.type+' / '+op.side,Array.from(new Set(row.ops.map(function(x){return x.panel.mat || 'Material neprecizat';}))).join(' / '),
-                'Grosime '+mm(op.panel.t)+' mm \u00b7 \u00d8 efectiv '+mm(op.diameter)+' mm',
-                'Ad\u00e2ncime efectiv\u0103 '+mm(op.real)+' mm \u00b7 nominal\u0103 '+mm(op.nominal)+' mm',
+            var names=Array.from(new Set(row.ops.map(function(x){return x.name;})));
+            alert([names.join(' / '),op.type+' / '+op.side,Array.from(new Set(row.ops.map(function(x){return x.panel.mat || 'Material neprecizat';}))).join(' / '),
+                'Grosime '+mm(op.panel.t)+' mm \u00b7 \u00d8 nominal '+mm(op.source.diameter)+' mm \u00b7 Ad. nominal\u0103 '+mm(op.source.depth)+' mm',
+                'Mod '+op.mode+' \u00b7 '+(op.source.outside?'\u00een afara selec\u021biei':'\u00een domeniu')+' \u00b7 '+op.issue,
                 'Limite: '+result.limit, result.status, result.advice, blocked(row),
                 'Defini\u021bii distincte: '+row.sources.size+' \u00b7 prelucr\u0103ri pe panouri: '+row.ops.length,
-                row.ops.map(function (x){return x.panel.name+' ['+x.panel.uid+'] \u00b7 '+x.source.id;}).join('\n')
+                row.ops.map(function (x) {
+                    var src=x.source;
+                    return [x.panel.name+' ['+x.panel.uid+']',src.id,x.panel.mat,mm(x.panel.t)+' mm',
+                        'mod '+x.mode,src.special?'profil special':src.outside?'selec\u021bie par\u021bial\u0103':'',
+                        x.offset===null?'origine incert\u0103':'decalaj '+mm(x.offset)+' mm',x.issue
+                    ].filter(Boolean).join(' \u00b7 ');
+                }).join('\n')
             ].filter(Boolean).join('\n'));
         }
-        function makeSlot() {
-            var slot={cells:[],row:null};
-            for (var i=0;i<6;i++) slot.cells.push(label(props,'',0,0,widths[i],26));
-            slot.count=label(props,'',0,0,widths[6],22);
-            slot.details=button(props,'Detalii',0,0,widths[6],function(){detail(slot);});
-            slot.cells.push(slot.count);
-            slot.remove=props.NewBool('');
+        function makeSlot(row) {
+            var slot={cells:[],row:row,shown:false,lines:[]};
+            for (var i=0;i<7;i++) slot.cells.push(label(body,'',0,0,widths[i],26));
+            slot.count=slot.cells[6];
+            slot.details=button(body,'Detalii',0,0,widths[6],function(){detail(slot);});
+            slot.remove=body.NewBool('');
             slot.cells.push(slot.remove);
-            slot.dia=input(slot);
-            slot.depth=input(slot);
+            slot.dia=input(slot,'diameter');
+            slot.depth=input(slot,'depth');
             slot.cells.push(slot.dia,slot.depth);
             slot.remove.OnChange=function () {readRow(slot);};
+            widths.forEach(function(){slot.lines.push(line(body,grid));});
+            slot.lines.push(line(body,grid),line(body,grid));
             return slot;
         }
-        for (var j=0;j<pageSize;j++) slots.push(makeSlot());
+        function showRow(slot,visible) {
+            slot.shown=visible;
+            slot.cells.concat(slot.lines,[slot.details]).forEach(function(c){c.Visible=visible;});
+        }
+        function position(slot,v,top) {
+            var lines=v.cols.map(function (s,k){return splitText(s,widths[k]);});
+            var count=lines[0].split('\n');
+            if (count.length>3) lines[0]=count[0]+'\n'+count[1]+'\u2026\n'+count[count.length-1];
+            var sizes=lines.map(function (s){return s.split('\n').length*17;});
+            var height=Math.max(46,Math.max.apply(null,sizes)+6);
+            slot.cells.forEach(function (c,k) {
+                var h=k<7 ? sizes[k] : 24;
+                var w=k===7 ? 22 : widths[k];
+                place(c,xs[k]+Math.floor((widths[k]-w)/2),top+Math.floor((height-h)/2),w,h);
+                if (k<7) {
+                    c.Name=lines[k];
+                    c.Alignment=alignment(k);
+                }
+                place(slot.lines[k],xs[k]-2,top,1,height);
+            });
+            place(slot.lines[widths.length],left-2,top,1,height);
+            place(slot.lines[widths.length+1],xs[0]-2,top+height,left-9,1);
+            slot.cells[4].BackColor=v.status===FAIL ? 0xD6DBFF : v.status===OK ? 0xDFF4DE :
+                v.status===REVIEW ? 0xBAEFFF : 0xF2F2F2;
+            var countTop=top+Math.floor((height-44)/2);
+            place(slot.count,xs[6],countTop,widths[6],18);
+            place(slot.details,xs[6],countTop+18,widths[6],25);
+            var editable=!blocked(slot.row);
+            slot.remove.Enabled=editable;
+            slot.dia.Enabled=slot.depth.Enabled=editable && !slot.row.draft.remove;
+            return top+height+1;
+        }
+        kinds.forEach(function (kind) {
+            data.rows.forEach(function (row) {
+                if (row.op.type===kind) slots.push(makeSlot(row));
+            });
+        });
         function refresh() {
             if (busy) return;
             flush();
             busy=true;
             try {
-                var profile=active(), bad=0, review=0, total=0, edited=0;
+                var profile=active(), bad=0, review=0, total=0, edited=0, shown=0;
                 groups=kinds.map(function(){return [];});
-                data.rows.forEach(function (row) {
-                    var v=present(row,profile);
+                slots.forEach(function (slot) {
+                    var row=slot.row, v=present(row,profile);
                     total+=row.ops.length;
                     if (v.status===FAIL) bad+=row.ops.length;
                     if (v.status===REVIEW) review+=row.ops.length;
                     if (row.draft.remove || row.draft.depth.trim() || row.draft.diameter.trim()) edited++;
-                    if (!filter.Value || v.status===FAIL) groups[kinds.indexOf(row.op.type)].push(v);
-                });
-                current=[].concat.apply([],groups);
-                var pages=Math.max(1,Math.ceil(current.length/pageSize));
-                page=Math.max(0,Math.min(page,pages-1));
-                pageInfo.Name='Pagina '+(page+1)+' / '+pages+'   \u00b7   '+current.length+' r\u00e2nduri';
-                prev.Enabled=page>0;
-                next.Enabled=page+1<pages;
-                summary.Name=(data.selection?'Selec\u021bie':'Model vizibil')+'   \u00b7   '+total+' g\u0103uriri pe panouri   \u00b7   '+
-                    bad+' neconforme   \u00b7   '+review+' de verificat   \u00b7   '+edited+' r\u00e2nduri editate (inclusiv ascunse)';
-                var top=106, last='', view=current.slice(page*pageSize,(page+1)*pageSize);
-                heads.forEach(function (h) {h.Visible=false;});
-                slots.forEach(function (slot,i) {
-                    var v=view[i];
-                    slot.row=v && v.row;
-                    slot.cells.forEach(function (c){c.Visible=!!v;});
-                    slot.details.Visible=!!v;
-                    if (!v) return;
-                    if (last!==v.row.op.type) {
-                        last=v.row.op.type;
-                        var head=heads[kinds.indexOf(last)];
-                        head.Visible=true;
-                        place(head,8,top,left-14,21);
-                        top+=23;
+                    showRow(slot,!filter.Value || v.status===FAIL);
+                    if (slot.shown) {
+                        groups[kinds.indexOf(row.op.type)].push({slot:slot,view:v});
+                        shown++;
                     }
-                    var lines=v.cols.map(function (s,k){return splitText(s,widths[k]);});
-                    var height=Math.max(48,Math.max.apply(null,lines.map(function (s){return s.split('\n').length;}))*17+5);
-                    slot.cells.forEach(function (c,k) {
-                        var isLabel=k<7;
-                        var h=isLabel?height:25;
-                        place(c,xs[k],top+Math.floor((height-h)/2),widths[k],h);
-                        if (isLabel) {
-                            c.Name=lines[k];
-                            c.Alignment=k===0 || k===3 || k===5 ? AlignmentType.Left : AlignmentType.Center;
-                        }
-                    });
-                    slot.cells[4].BackColor=v.status===FAIL ? 0xD6DBFF : v.status===OK ? 0xDFF4DE :
-                        v.status===REVIEW ? 0xBAEFFF : 0xF2F2F2;
-                    var countTop=top+Math.floor((height-46)/2);
-                    place(slot.count,xs[6],countTop,widths[6],20);
-                    place(slot.details,xs[6],countTop+20,widths[6],25);
-                    var draft=v.row.draft, editable=!blocked(v.row);
-                    slot.remove.Value=draft.remove;
-                    slot.remove.Enabled=editable;
-                    slot.dia.Value=draft.diameter;
-                    slot.depth.Value=draft.depth;
-                    slot.dia.Enabled=slot.depth.Enabled=editable && !draft.remove;
-                    top+=height+2;
                 });
-                if (!view.length) summary.Name+=' \u00b7 Nicio pozi\u021bie pentru filtrul curent';
-                win.Height=Math.min(735,Math.max(230,top+90));
+                var top=19;
+                groups.forEach(function (items,i) {
+                    heads[i].Visible=items.length>0;
+                    if (!items.length) return;
+                    place(heads[i],8,top,left-10,21);
+                    top+=22;
+                    items.forEach(function (item) {top=position(item.slot,item.view,top);});
+                });
+                summary.Name=(data.selection?'Selec\u021bie':'Model vizibil')+' \u00b7 '+total+' g\u0103uriri pe panouri \u00b7 '+
+                    bad+' neconforme \u00b7 '+review+' de verificat \u00b7 '+shown+' r\u00e2nduri afi\u0219ate \u00b7 '+edited+' editate (inclusiv ascunse)';
             } finally {busy=false;}
         }
-        function changePage(delta) {page+=delta;refresh();}
-        function recheck() {if (!busy) {page=0;refresh();}}
+        function recheck() {if (!busy && !validating) refresh();}
         profileBox.OnChange=recheck;
         filter.OnChange=recheck;
-        win.OnOkButtonClick=function () {accepted=true;};
+        win.OnOkButtonClick=function () {flush();accepted=true;};
         win.OnCancelButtonClick=function () {accepted=false;};
         refresh();
         while (true) {
             accepted=false;
             var ok=win.ShowModal();
             if (!(accepted || ok===true)) return null;
-            // The modal form has released the active editor before reading the last field.
-            flush();
+            // Some builds return true without calling the OK handler.
+            if (!accepted) flush();
             try {
                 var plan=FurnNew(data.rows);
                 if (plan.length===0) return [];
                 var removeCount=plan.filter(function (e){return e.remove;}).length;
                 var shared=plan.filter(function (e){return e.source.operations.length>1;}).length;
-                if ((removeCount || shared || filter.Value || current.length>pageSize) &&
+                if ((removeCount || shared || filter.Value) &&
                     !confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
                              shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) continue;
                 return plan;
