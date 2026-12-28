@@ -263,4 +263,33 @@ test('Detectează o definiție înlocuită înainte de Aplică',()=>{
     assert.throws(()=>api.FurnNew(rows),/s-a schimbat/);
     assert.equal(f.Holes[0].Depth,10);
 });
-console.log(passed+' verificări PAIC-EG-01 trecute.');
+test('BOM nativ, caractere Unicode și cantitate distinctă de numărul definițiilor',()=>{
+    assert.equal(code.charCodeAt(0),0xfeff);
+    assert(!/[^\x00-\x7f]/.test(code.slice(1)));
+    const f=fastener('Șurub',[[5,8],[5,8]]);
+    const g=fastener('Șurub ',[[5,8]]);
+    const a=panel(18,'PAL A',[[f,0,8],[f,1,8]]);
+    const b=panel(18,'MDF B',[[f,0,8],[g,0,8]]);
+    const h=host([a,b],[(cs,win)=>{
+        assert.equal(win.Caption,'PAIC – Editor găuri');
+        const fields=cs.filter(c=>c.kind==='String'&&c.Visible);
+        assert.equal(fields.length,2);
+        assert(cs.some(c=>c.kind==='Label'&&c.Visible&&c.Name==='4'));
+        cs.find(c=>c.kind==='Button'&&c.Visible&&c.Name==='Detalii').OnClick();
+        fields[1].Value='7,5';
+        return true;
+    }]);
+    vm.runInNewContext(code,h.ctx);
+    assert(h.alerts[0].includes('Definiții distincte: 3 · prelucrări pe panouri: 4'));
+    assert.deepEqual(h.calls,['undo','edit','commit','finish']);
+    assert.deepEqual([...f.Holes,...g.Holes].map(x=>x.Depth),[7.5,7.5,7.5]);
+});
+test('Nu comasează recomandări diferite la limita de toleranță',()=>{
+    const f=fastener('Fixare',[[3,5.00009],[3,5.00011]]);
+    const p=panel(18,'PAL',[[f,0,5.00009],[f,1,5.00011]]);
+    const api=facade([p]),rows=api.inventory().rows;
+    assert.equal(rows.length,2);
+    assert.equal(api.present(rows[0],api.profiles[0]).status,'Conform');
+    assert.equal(api.present(rows[1],api.profiles[0]).status,'Neconform');
+});
+console.log(passed+' verificări PAIC-EG-01.1 trecute.');
