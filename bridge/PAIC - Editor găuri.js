@@ -1,6 +1,6 @@
-﻿// PAIC-EG-01.2 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.3 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
-// Pastram selectia ierarhica, grupele, formularul NewForm si dezactivarea \u00d80 / 0.
+// NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
 (function () {
     'use strict';
@@ -308,9 +308,9 @@
     // target by its display name, rounded measurements or the filtered UI index.
     function parseInput(input) {
         var s=String(input==null?'':input).trim();
-        if (!s) return null;
+        if (!s || /^0+(?:[.,]0*)?$|^[.,]0+$/.test(s)) return null;
         if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(s) || !positive(Number(s.replace(',','.')))) {
-            throw Error('Introdu o valoare pozitiv\u0103 \u00een mm sau las\u0103 c\u00e2mpul gol. Pentru dezactivare folose\u0219te \u0218terge.');
+            throw Error('Introdu un num\u0103r pozitiv \u00een mm. Gol sau zero p\u0103streaz\u0103 valoarea. Folose\u0219te \u0218terge pentru dezactivare.');
         }
         return Number(s.replace(',','.'));
     }
@@ -363,6 +363,7 @@
         edits.forEach(function (change) {
             var hole=change.source.old;
             if (change.diameter!==null) hole.Diameter=change.diameter;
+            // As in NUMINA 02, write the requested nominal value with no entry offset.
             if (change.depth!==null) hole.Depth=change.depth;
         });
         edits.forEach(function (change) {
@@ -381,20 +382,6 @@
         var context=(panel.family || (panel.mat && 'Alt material') || 'Material ?')+' '+mm(panel.t)+' mm';
         return name+'\n'+context+(op.type===THROUGH ? ' \u00b7 '+op.side : '');
     }
-    function splitText(value, width) {
-        // Conservative envelope for native form labels, including long product codes.
-        var max=Math.max(1,Math.floor((width-8)/8)), lines=[];
-        String(value).split('\n').forEach(function (part) {
-            while (part.length>max) {
-                var at=part.lastIndexOf(' ',max);
-                if (at<=0) at=max;
-                lines.push(part.slice(0,at));
-                part=part.slice(at).trim();
-            }
-            lines.push(part);
-        });
-        return lines.join('\n');
-    }
     function present(row, profile) {
         var op=row.op, result=profile.validate(op,profile);
         var warning=blocked(row);
@@ -406,236 +393,401 @@
             depth,result.limit,result.status,info.trim() || '\u2014',String(row.ops.length)]};
     }
 
-    // Native NUMINA form: keep NewForm, grouped absolute layouts and explicit OK/Cancel.
-    function FurnGroupMenu(data) {
-        var win=NewForm(), props=win.Properties, busy=false, accepted=false;
-        var slots=[], heads=[], groups=[];
-        var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
-        var widths=[228,74,87,176,112,214,65,58,70,80];
-        var headers=['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
-                     'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'];
-        var left=10, xs=widths.map(function (w) {var x=left;left+=w+4;return x;});
-        win.Caption='PAIC \u2013 Editor g\u0103uri';
-        win.Width=left+52;
-        win.Height=666;
-        win.Resizable=true;
-        win.Dockable=false;
-        win.Scrollable=false;
-        win.OKButton=true;
-        win.OKButtonCaption='Aplic\u0103';
-        win.CancelButton=true;
-        win.CancelButtonCaption='Anulare';
-        function place(control,x,y,w,h) {
-            control.AlignWithMargins=false;
-            control.SetLayout(x,y,w,h);
-            return control;
-        }
-        function label(parent,name,x,y,w,h) {
-            var ctrl=place(parent.NewLabel(name),x,y,w,h);
-            ctrl.Alignment=AlignmentType.Left;
-            return ctrl;
-        }
-        function button(parent,name,x,y,w,fn) {
-            var ctrl=place(parent.NewButton(name),x,y,w,27);
-            ctrl.OnClick=fn;
-            return ctrl;
-        }
-        var profileBox=place(props.NewCombo('Profil tehnologic',profiles.map(function(p){return p.name;}).join('\n')),8,6,315,27);
-        profileBox.ItemIndex=0;
-        var filter=place(props.NewBool('Afi\u0219eaz\u0103 doar neconformit\u0103\u021bile'),330,6,250,27);
-        filter.Value=false;
-        function active() {return profiles[profileBox.ItemIndex] || profiles[0];}
-        button(props,'Reguli profil',584,5,121,function(){alert(active().name+'\n\n'+active().rules.join('\n\n'));});
-        var summary=label(props,'Inventar',9,35,left-12,21);
-        label(props,'Valorile actuale \u0219i noi sunt nominale, \u00een mm. C\u00e2mp gol = p\u0103streaz\u0103. \u0218terge = dezactivare \u00d80 \u00d7 0.',9,55,left-12,21);
-        var body=place(props.NewGroup(''),0,102,left+23,465);
-        body.Scrollable=true;
-        var grid=0xBCB6AD;
-        function line(parent,color) {
-            var c=label(parent,'',0,0,1,1);
-            c.BackColor=color;
-            return c;
-        }
-        function alignment(i) {
-            return i===0 || i===3 || i===5 ? AlignmentType.Left : AlignmentType.Center;
-        }
-        headers.forEach(function (h,i) {
-            var heading=label(props,h,xs[i],77,widths[i],23);
-            heading.Alignment=alignment(i);
-            heading.BackColor=0xEEEAE6;
-            place(line(props,grid),xs[i]-2,77,1,24);
-        });
-        place(line(props,grid),left-2,77,1,24);
-        place(line(props,0x806B56),xs[0]-2,100,left-9,2);
-        kinds.forEach(function (name) {
-            var head=label(body,name,8,18,left-10,21);
-            head.BackColor=0xEBDCCF;
-            heads.push(head);
-        });
-        // Each native field keeps one owner until the dialog closes.
-        var focused=null, validating=false;
-        function readRow(slot) {
-            if (busy || !slot.shown) return;
-            var draft=data.drafts.get(slot.row.key);
-            draft.remove=!!slot.remove.Value;
-            if (!draft.remove) {
-                draft.diameter=String(slot.dia.Value);
-                draft.depth=String(slot.depth.Value);
-            }
-            var enabled=!draft.remove && !blocked(slot.row);
-            if (slot.dia.Enabled!==enabled) slot.dia.Enabled=enabled;
-            if (slot.depth.Enabled!==enabled) slot.depth.Enabled=enabled;
-        }
-        function flush() {
-            if (busy || validating) return;
-            validating=true;
-            try {
-                if (focused && typeof focused.Validate==='function') focused.Validate();
-                if (typeof body.Validate==='function') body.Validate();
-                else if (typeof props.Validate==='function') props.Validate();
-                slots.forEach(readRow);
-            } finally {validating=false;}
-        }
-        function input(slot,key) {
-            var field=place(body.NewString('',slot.row.draft[key]),0,0,60,24);
-            function save() {
-                if (!busy && slot.shown) slot.row.draft[key]=String(field.Value);
-            }
-            field.OnActivate=function () {focused=field;};
-            field.OnChange=field.OnValueChange=save;
-            field.OnDeactivate=function () {
-                if (!busy && !validating && typeof field.Validate==='function') {
-                    validating=true;
-                    try {field.Validate();} finally {validating=false;}
+    // WinForms virtual table embedded in this command; model data only travels via stdin.
+    var gridProgram=`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+$utf=[Text.Encoding]::UTF8
+$payload=$utf.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())) | ConvertFrom-Json
+$form=[Windows.Forms.Form]::new()
+$form.Text='PAIC \u2013 Editor g\u0103uri'
+$form.StartPosition='CenterScreen'
+$form.Font=[Drawing.Font]::new('Segoe UI',9)
+$form.AutoScaleMode='None'
+$unit=$form.CreateGraphics()
+try {$dpi=$unit.DpiX/96.0} finally {$unit.Dispose()}
+function px($n){return [int][Math]::Round($dpi*$n)}
+$area=[Windows.Forms.Screen]::FromControl($form).WorkingArea
+$form.MinimumSize=[Drawing.Size]::new([Math]::Min((px 910),$area.Width),[Math]::Min((px 365),$area.Height))
+$form.Size=[Drawing.Size]::new([Math]::Min((px 1330),$area.Width),[Math]::Min((px 755),$area.Height))
+$form.BackColor=[Drawing.Color]::FromArgb(245,247,249)
+function widget($control,$parent,$caption,$x,$y,$w,$h){
+    $control.Text=$caption
+    $control.SetBounds((px $x),(px $y),(px $w),(px $h))
+    $parent.Controls.Add($control)
+    return $control
+}
+$bar=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 68
+$bar.Dock='Top'
+$bottom=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 46
+$bottom.Dock='Bottom'
+$choice=widget ([Windows.Forms.ComboBox]::new()) $bar '' 10 8 254 26
+$choice.DropDownStyle='DropDownList'
+foreach($p in $payload.profiles){[void]$choice.Items.Add($p.name)}
+$choice.SelectedIndex=$payload.profile
+$filter=widget ([Windows.Forms.CheckBox]::new()) $bar 'Afi\u0219eaz\u0103 doar neconformit\u0103\u021bile' 278 7 246 27
+$filter.Checked=$payload.filtered
+$rules=widget ([Windows.Forms.Button]::new()) $bar 'Reguli profil' 532 5 114 30
+$summary=widget ([Windows.Forms.Label]::new()) $bar '' 10 38 820 25
+$summary.Width=$bar.ClientSize.Width-(px 20)
+$summary.Anchor='Top,Left,Right'
+$summary.TextAlign='MiddleLeft'
+$summary.AutoEllipsis=$true
+$help=widget ([Windows.Forms.Label]::new()) $bottom 'mm nominali \u00b7 gol sau 0 = p\u0103streaz\u0103 \u00b7 \u0218terge = \u00d80 \u00d7 0' 10 8 570 30
+$help.TextAlign='MiddleLeft'
+$help.AutoEllipsis=$true
+$help.Width=$bottom.ClientSize.Width-(px 245)
+$help.Anchor='Top,Left,Right'
+$apply=widget ([Windows.Forms.Button]::new()) $bottom 'Aplic\u0103' 0 7 102 31
+$cancel=widget ([Windows.Forms.Button]::new()) $bottom 'Anulare' 0 7 102 31
+$apply.Left=$bottom.ClientSize.Width-(px 224)
+$cancel.Left=$bottom.ClientSize.Width-(px 113)
+$apply.Anchor=$cancel.Anchor='Top,Right'
+$cancel.CausesValidation=$false
+$cancel.DialogResult='Cancel'
+$form.CancelButton=$cancel
+$grid=[Windows.Forms.DataGridView]::new()
+$grid.Dock='Fill'
+$form.Controls.Add($grid)
+$grid.BringToFront()
+$grid.AllowUserToAddRows=$false
+$grid.AllowUserToDeleteRows=$false
+$grid.AllowUserToResizeRows=$false
+$grid.AllowUserToResizeColumns=$false
+$grid.AllowUserToOrderColumns=$false
+$grid.RowHeadersVisible=$false
+$grid.VirtualMode=$true
+$grid.MultiSelect=$false
+$grid.AutoSizeColumnsMode='Fill'
+$grid.AutoSizeRowsMode='None'
+$grid.ColumnHeadersHeightSizeMode='DisableResizing'
+$grid.ColumnHeadersHeight=px 44
+$grid.RowTemplate.Height=px 42
+$grid.EnableHeadersVisualStyles=$false
+$grid.ColumnHeadersDefaultCellStyle.BackColor=[Drawing.Color]::FromArgb(43,65,84)
+$grid.ColumnHeadersDefaultCellStyle.ForeColor=[Drawing.Color]::White
+$grid.ColumnHeadersDefaultCellStyle.Alignment='MiddleCenter'
+$grid.ColumnHeadersDefaultCellStyle.WrapMode='True'
+$grid.BackgroundColor=[Drawing.Color]::White
+$grid.GridColor=[Drawing.Color]::FromArgb(196,206,214)
+$grid.CellBorderStyle='Single'
+$grid.DefaultCellStyle.Padding=[Windows.Forms.Padding]::new((px 3),0,(px 3),0)
+$grid.DefaultCellStyle.Alignment='MiddleCenter'
+$grid.DefaultCellStyle.SelectionBackColor=[Drawing.Color]::FromArgb(214,232,248)
+$grid.DefaultCellStyle.SelectionForeColor=[Drawing.Color]::Black
+$grid.DefaultCellStyle.ForeColor=[Drawing.Color]::FromArgb(30,46,61)
+$grid.EditMode='EditOnEnter'
+$grid.StandardTab=$false
+$grid.ClipboardCopyMode='Disable'
+$grid.ShowCellToolTips=$false
+$grid.DefaultCellStyle.NullValue=''
+$weights=@(237,72,80,164,108,214,92,60,78,86)
+$mins=@(145,62,69,121,88,157,81,56,64,69)
+for($i=0;$i -lt 10;$i++){
+    $col=switch($i){
+        6 {[Windows.Forms.DataGridViewButtonColumn]::new()}
+        7 {[Windows.Forms.DataGridViewCheckBoxColumn]::new()}
+        default {[Windows.Forms.DataGridViewTextBoxColumn]::new()}
+    }
+    $col.HeaderText=$payload.headers[$i]
+    $col.ReadOnly=$i -lt 7
+    $col.SortMode='NotSortable'
+    $col.MinimumWidth=px $mins[$i]
+    $col.FillWeight=$weights[$i]
+    if($i -in 0,3,5){
+        $col.DefaultCellStyle.Alignment='MiddleLeft'
+        $col.HeaderCell.Style.Alignment='MiddleLeft'
+        $col.DefaultCellStyle.WrapMode='True'
+    }
+    if($i -eq 4){$col.DefaultCellStyle.WrapMode='True'}
+    if($i -ge 8){$col.DefaultCellStyle.BackColor=[Drawing.Color]::FromArgb(244,249,254)}
+    [void]$grid.Columns.Add($col)
+}
+# No per-row controls. The visible list contains references to the original records.
+$state=@{view=@(); rebuilding=$false; result=$null; failure=$null; widths=''; profile=-1}
+# Rows share one native editor. No model calls, measuring or validation during painting.
+$grid.add_CellValueNeeded({
+    param($o,$e)
+    if($e.RowIndex -lt 0 -or $e.RowIndex -ge $state.view.Count){return}
+    $r=$state.view[$e.RowIndex]
+    $e.Value=$r.cells[$e.ColumnIndex]
+})
+$grid.add_CellBeginEdit({
+    param($o,$e)
+    if($state.rebuilding -or $e.RowIndex -lt 0 -or $e.RowIndex -ge $state.view.Count){$e.Cancel=$true;return}
+    $r=$state.view[$e.RowIndex]
+    if($state.rebuilding -or $r.heading -or $r.locked -or ($e.ColumnIndex -gt 7 -and $r.cells[7])){$e.Cancel=$true}
+})
+$grid.add_CellValuePushed({
+    param($o,$e)
+    if($state.rebuilding -or $e.RowIndex -lt 0 -or $e.RowIndex -ge $state.view.Count -or $e.ColumnIndex -lt 7){return}
+    $r=$state.view[$e.RowIndex]
+    if($r.heading -or $r.locked){return}
+    if($e.ColumnIndex -eq 7){$r.cells[7]=[bool]$e.Value}
+    else{$r.cells[$e.ColumnIndex]=[string]$e.Value}
+})
+$grid.add_CurrentCellDirtyStateChanged({
+    if($grid.IsCurrentCellDirty -and $grid.CurrentCell.ColumnIndex -eq 7){
+        [void]$grid.CommitEdit([Windows.Forms.DataGridViewDataErrorContexts]::Commit)
+        $grid.InvalidateRow($grid.CurrentCell.RowIndex)
+    }
+})
+function finishInput {
+    if(!$grid.IsCurrentCellInEditMode){return}
+    $cell=$grid.CurrentCell
+    $owner=$state.view[$cell.RowIndex]
+    $index=$cell.ColumnIndex
+    $editor=$grid.EditingControl
+    $pending=if($editor -is [Windows.Forms.TextBoxBase]){$editor.Text}
+    if(!$grid.EndEdit()){throw ('Nu s-a putut \u00eencheia editarea c\u00e2mpului activ. '+$state.failure)}
+    if($null -ne $pending -and $index -ge 8 -and !$owner.locked -and !$owner.heading){
+        $owner.cells[$index]=[string]$pending
+    }
+}
+$grid.add_DataError({
+    param($o,$e)
+    $state.failure='C\u00e2mp invalid: '+$e.Exception.Message
+    $e.ThrowException=$false
+    $e.Cancel=$true
+})
+$grid.add_CellContentClick({
+    param($o,$e)
+    if($e.ColumnIndex -ne 6 -or $e.RowIndex -lt 0){return}
+    $r=$state.view[$e.RowIndex]
+    if($r.heading){return}
+    finishInput
+    $info=[Windows.Forms.Form]::new()
+    try {
+        $info.Text='Detalii'
+        $info.StartPosition='CenterParent'
+        $info.Size=[Drawing.Size]::new((px 705),(px 460))
+        $box=[Windows.Forms.TextBox]::new()
+        $box.Multiline=$true
+        $box.ReadOnly=$true
+        $box.ScrollBars='Vertical'
+        $box.Dock='Fill'
+        $box.Font=$form.Font
+        $box.Text=($r.details+[Environment]::NewLine+$r.profiles[$state.profile].details) -replace '\\r?\\n',[Environment]::NewLine
+        $box.SelectionStart=0
+        $info.Controls.Add($box)
+        [void]$info.ShowDialog($form)
+    } finally {$info.Dispose()}
+})
+function sizeRows {
+    if($state.rebuilding -or $grid.RowCount -eq 0){return}
+    $signature=($grid.Columns | ForEach-Object {$_.Width}) -join ','
+    if($state.widths -eq $signature){return}
+    $state.widths=$signature
+    $grid.SuspendLayout()
+    try {
+        $flags=[Windows.Forms.TextFormatFlags]'WordBreak,NoPrefix,TextBoxControl'
+        for($i=0;$i -lt $state.view.Count;$i++){
+            $r=$state.view[$i]
+            $h=px 41
+            if($r.heading){$h=px 27}
+            else {
+                foreach($k in 0,3,4,5){
+                    $size=[Drawing.Size]::new([Math]::Max(12,$grid.Columns[$k].Width-(px 12)),32000)
+                    $measured=[Windows.Forms.TextRenderer]::MeasureText([string]$r.cells[$k],$form.Font,$size,$flags)
+                    $h=[Math]::Max($h,$measured.Height+(px 8))
                 }
-                save();
-                if (focused===field) focused=null;
-            };
-            return field;
+            }
+            if($grid.Rows[$i].Height -ne $h){$grid.Rows[$i].Height=$h}
         }
-        function detail(slot) {
-            flush();
-            var row=slot.row, op=row.op, result=active().validate(op,active());
-            var names=Array.from(new Set(row.ops.map(function(x){return x.name;})));
-            alert([names.join(' / '),op.type+' / '+op.side,Array.from(new Set(row.ops.map(function(x){return x.panel.mat || 'Material neprecizat';}))).join(' / '),
-                'Grosime '+mm(op.panel.t)+' mm \u00b7 \u00d8 nominal '+mm(op.source.diameter)+' mm \u00b7 Ad. nominal\u0103 '+mm(op.source.depth)+' mm',
-                'Mod '+op.mode+' \u00b7 '+(op.source.outside?'\u00een afara selec\u021biei':'\u00een domeniu')+' \u00b7 '+op.issue,
-                'Limite: '+result.limit, result.status, result.advice, blocked(row),
-                'Defini\u021bii distincte: '+row.sources.size+' \u00b7 prelucr\u0103ri pe panouri: '+row.ops.length,
-                row.ops.map(function (x) {
+    } finally {$grid.ResumeLayout()}
+}
+function refreshView {
+    if($state.rebuilding){return}
+    finishInput
+    $state.rebuilding=$true
+    $grid.SuspendLayout()
+    try {
+        $state.profile=$choice.SelectedIndex
+        $state.widths=''
+        $view=[Collections.Generic.List[object]]::new()
+        $last=-1
+        $total=0
+        $bad=0
+        $check=0
+        $shown=0
+        $grid.CurrentCell=$null
+        $grid.RowCount=0
+        foreach($r in $payload.rows){
+            $v=$r.profiles[$state.profile]
+            $total+=$r.count
+            if($v.bad){$bad+=$r.count}
+            if($v.review){$check+=$r.count}
+            if($filter.Checked -and !$v.bad){continue}
+            if($last -ne $r.group){
+                $last=$r.group
+                $view.Add(@{heading=$true;cells=@($payload.groups[$last],'','','','','','','','','')})
+            }
+            $r.cells[3]=$v.limit
+            $r.cells[4]=$v.status
+            $r.cells[5]=$v.advice
+            $view.Add($r)
+            $shown++
+        }
+        $state.view=$view
+        $grid.RowCount=$view.Count
+        for($i=0;$i -lt $view.Count;$i++){
+            $r=$view[$i]
+            $line=$grid.Rows[$i]
+            if($r.heading){
+                $line.ReadOnly=$true
+                $line.DefaultCellStyle.BackColor=[Drawing.Color]::FromArgb(213,226,237)
+                $line.DefaultCellStyle.ForeColor=[Drawing.Color]::FromArgb(27,58,87)
+                $line.Cells[6]=[Windows.Forms.DataGridViewTextBoxCell]::new()
+                $line.Cells[7]=[Windows.Forms.DataGridViewTextBoxCell]::new()
+            } else {
+                $v=$r.profiles[$state.profile]
+                $line.Cells[4].Style.BackColor=if($v.bad){[Drawing.Color]::MistyRose}
+                    elseif($v.review){[Drawing.Color]::LemonChiffon}
+                    elseif($v.pass){[Drawing.Color]::Honeydew}
+                    else{[Drawing.Color]::WhiteSmoke}
+                if($r.locked){$line.DefaultCellStyle.ForeColor=[Drawing.Color]::DimGray}
+            }
+        }
+        $summary.Text=$payload.scope+'   \u00b7   '+$total+' g\u0103uriri pe panouri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$shown+' r\u00e2nduri afi\u0219ate'
+    } finally {$state.rebuilding=$false;$grid.ResumeLayout()}
+    sizeRows
+    $grid.Invalidate()
+}
+$rules.add_Click({[void][Windows.Forms.MessageBox]::Show($form,($payload.profiles[$choice.SelectedIndex].rules -join ([Environment]::NewLine+[Environment]::NewLine)),'Reguli profil')})
+$choice.add_SelectedIndexChanged({refreshView})
+$filter.add_CheckedChanged({refreshView})
+$form.add_ResizeEnd({sizeRows})
+$form.add_Shown({sizeRows})
+$timer=[Windows.Forms.Timer]::new()
+$timer.Interval=160
+$timer.add_Tick({$timer.Stop();sizeRows})
+$grid.add_SizeChanged({if(!$state.rebuilding){$timer.Stop();$timer.Start()}})
+$apply.add_Click({
+    try {finishInput} catch {
+        [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'Verific\u0103 valoarea')
+        return
+    }
+    $edits=[Collections.Generic.List[object]]::new()
+    foreach($r in $payload.rows){
+        $d=([string]$r.cells[8]).Trim()
+        $z=([string]$r.cells[9]).Trim()
+        $remove=[bool]$r.cells[7]
+        if(!$remove -and !$d -and !$z){continue}
+        if(!$remove){
+            foreach($n in $d,$z){
+                if($n -and $n -notmatch '^(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$'){
+                    [void][Windows.Forms.MessageBox]::Show($form,($r.details.Split([char]10)[0]+' \u2013 introdu valori numerice nenegative \u00een mm: '+$n),'Verific\u0103 valoarea')
+                    return
+                }
+            }
+        }
+        $edits.Add(@{key=$r.key;diameter=$d;depth=$z;remove=$remove})
+    }
+    $state.result=@{profile=$choice.SelectedIndex;filtered=$filter.Checked;edits=$edits.ToArray()}
+    $form.DialogResult='OK'
+})
+try {
+    refreshView
+    if($form.ShowDialog() -eq 'OK' -and $null -ne $state.result){
+        $response=ConvertTo-Json -InputObject $state.result -Depth 6 -Compress
+        [Console]::Out.Write([Convert]::ToBase64String($utf.GetBytes($response)))
+    }
+} finally {$timer.Dispose();$form.Dispose()}
+`;
+
+    function gridData(data) {
+        var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
+        var rows=data.rows.map(function (row) {
+            var op=row.op, views=profiles.map(function(p) {
+                var v=present(row,p);
+                return {limit:v.cols[3].replace(/\//g,'/ '),status:v.status,advice:v.cols[5],
+                    bad:v.status===FAIL,review:v.status===REVIEW,pass:v.status===OK,
+                    details:[v.cols[3],v.status,v.cols[5]].join('\n')};
+            });
+            var full=Array.from(new Set(row.ops.map(function(x){return x.name;}))).join(' / ');
+            var lines=title(row).split('\n'), name=lines[0].replace(/\s+/g,' ');
+            if (name.length>45) name=name.slice(0,34).trim()+'\u2026'+name.slice(-10);
+            var details=[full,op.type+' / '+op.side,
+                '\u00d8 nominal '+mm(op.source.diameter)+' mm \u00b7 Ad. nominal\u0103 '+mm(op.source.depth)+' mm',
+                'Defini\u021bii distincte: '+row.sources.size+' \u00b7 Opera\u021bii: '+row.ops.length,
+                row.ops.map(function(x){
                     var src=x.source;
                     return [x.panel.name+' ['+x.panel.uid+']',src.id,x.panel.mat,mm(x.panel.t)+' mm',
                         'mod '+x.mode,src.special?'profil special':src.outside?'selec\u021bie par\u021bial\u0103':'',
-                        x.offset===null?'origine incert\u0103':'decalaj '+mm(x.offset)+' mm',x.issue
+                        'p\u0103trundere '+mm(x.real)+' mm',x.offset===null?'origine incert\u0103':'decalaj '+mm(x.offset)+' mm',x.issue
                     ].filter(Boolean).join(' \u00b7 ');
                 }).join('\n')
-            ].filter(Boolean).join('\n'));
-        }
-        function makeSlot(row) {
-            var slot={cells:[],row:row,shown:false,lines:[]};
-            for (var i=0;i<7;i++) slot.cells.push(label(body,'',0,0,widths[i],26));
-            slot.count=slot.cells[6];
-            slot.details=button(body,'Detalii',0,0,widths[6],function(){detail(slot);});
-            slot.remove=body.NewBool('');
-            slot.cells.push(slot.remove);
-            slot.dia=input(slot,'diameter');
-            slot.depth=input(slot,'depth');
-            slot.cells.push(slot.dia,slot.depth);
-            slot.remove.OnChange=function () {readRow(slot);};
-            widths.forEach(function(){slot.lines.push(line(body,grid));});
-            slot.lines.push(line(body,grid),line(body,grid));
-            return slot;
-        }
-        function showRow(slot,visible) {
-            slot.shown=visible;
-            slot.cells.concat(slot.lines,[slot.details]).forEach(function(c){c.Visible=visible;});
-        }
-        function position(slot,v,top) {
-            var lines=v.cols.map(function (s,k){return splitText(s,widths[k]);});
-            var count=lines[0].split('\n');
-            if (count.length>3) lines[0]=count[0]+'\n'+count[1]+'\u2026\n'+count[count.length-1];
-            var sizes=lines.map(function (s){return s.split('\n').length*17;});
-            var height=Math.max(46,Math.max.apply(null,sizes)+6);
-            slot.cells.forEach(function (c,k) {
-                var h=k<7 ? sizes[k] : 24;
-                var w=k===7 ? 22 : widths[k];
-                place(c,xs[k]+Math.floor((widths[k]-w)/2),top+Math.floor((height-h)/2),w,h);
-                if (k<7) {
-                    c.Name=lines[k];
-                    c.Alignment=alignment(k);
-                }
-                place(slot.lines[k],xs[k]-2,top,1,height);
-            });
-            place(slot.lines[widths.length],left-2,top,1,height);
-            place(slot.lines[widths.length+1],xs[0]-2,top+height,left-9,1);
-            slot.cells[4].BackColor=v.status===FAIL ? 0xD6DBFF : v.status===OK ? 0xDFF4DE :
-                v.status===REVIEW ? 0xBAEFFF : 0xF2F2F2;
-            var countTop=top+Math.floor((height-44)/2);
-            place(slot.count,xs[6],countTop,widths[6],18);
-            place(slot.details,xs[6],countTop+18,widths[6],25);
-            var editable=!blocked(slot.row);
-            slot.remove.Enabled=editable;
-            slot.dia.Enabled=slot.depth.Enabled=editable && !slot.row.draft.remove;
-            return top+height+1;
-        }
-        kinds.forEach(function (kind) {
-            data.rows.forEach(function (row) {
-                if (row.op.type===kind) slots.push(makeSlot(row));
-            });
+            ].join('\n');
+            return {key:row.key,group:kinds.indexOf(op.type),count:row.ops.length,heading:false,
+                profiles:views,details:details,locked:!!blocked(row),
+                cells:[name+'\n'+lines[1],mm(op.source.diameter),mm(op.source.depth),'','','',
+                    row.ops.length+' \u00b7 Detalii',row.draft.remove,row.draft.diameter,row.draft.depth]};
         });
-        function refresh() {
-            if (busy) return;
-            flush();
-            busy=true;
-            try {
-                var profile=active(), bad=0, review=0, total=0, edited=0, shown=0;
-                groups=kinds.map(function(){return [];});
-                slots.forEach(function (slot) {
-                    var row=slot.row, v=present(row,profile);
-                    total+=row.ops.length;
-                    if (v.status===FAIL) bad+=row.ops.length;
-                    if (v.status===REVIEW) review+=row.ops.length;
-                    if (row.draft.remove || row.draft.depth.trim() || row.draft.diameter.trim()) edited++;
-                    showRow(slot,!filter.Value || v.status===FAIL);
-                    if (slot.shown) {
-                        groups[kinds.indexOf(row.op.type)].push({slot:slot,view:v});
-                        shown++;
-                    }
-                });
-                var top=19;
-                groups.forEach(function (items,i) {
-                    heads[i].Visible=items.length>0;
-                    if (!items.length) return;
-                    place(heads[i],8,top,left-10,21);
-                    top+=22;
-                    items.forEach(function (item) {top=position(item.slot,item.view,top);});
-                });
-                summary.Name=(data.selection?'Selec\u021bie':'Model vizibil')+' \u00b7 '+total+' g\u0103uriri pe panouri \u00b7 '+
-                    bad+' neconforme \u00b7 '+review+' de verificat \u00b7 '+shown+' r\u00e2nduri afi\u0219ate \u00b7 '+edited+' editate (inclusiv ascunse)';
-            } finally {busy=false;}
+        rows.sort(function(a,b){return a.group-b.group;});
+        return {scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,
+            profiles:profiles.map(function(p){return {name:p.name,rules:p.rules};}),
+            headers:['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
+                     'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'],rows:rows};
+    }
+    function dialog(payload) {
+        var cp=require('child_process'),path=require('path');
+        var exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+        var raw;
+        try {
+            raw=cp.execFileSync(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',gridProgram],
+                {windowsHide:true,encoding:'utf8',maxBuffer:16777216,
+                 input:Buffer.from(JSON.stringify(payload),'utf8').toString('base64')}).trim();
+        } catch (error) {
+            // execFileSync.message embeds the entire command line. Surface the actual failure only.
+            var reason=String(error.stderr || error.code || error.status || 'Windows PowerShell indisponibil').trim();
+            throw Error('Editor Windows indisponibil. '+reason.slice(0,520));
         }
-        function recheck() {if (!busy && !validating) refresh();}
-        profileBox.OnChange=recheck;
-        filter.OnChange=recheck;
-        win.OnOkButtonClick=function () {flush();accepted=true;};
-        win.OnCancelButtonClick=function () {accepted=false;};
-        refresh();
+        if (!raw) return null;
+        return JSON.parse(Buffer.from(raw,'base64').toString('utf8'));
+    }
+    function FurnGroupMenu(data) {
+        var payload=gridData(data);
         while (true) {
-            accepted=false;
-            var ok=win.ShowModal();
-            if (!(accepted || ok===true)) return null;
-            // Some builds return true without calling the OK handler.
-            if (!accepted) flush();
+            var reply=dialog(payload);
+            if (!reply) return null;
+            if (!Array.isArray(reply.edits) || !profiles[reply.profile] || typeof reply.filtered!=='boolean') {
+                throw Error('R\u0103spuns incomplet al editorului.');
+            }
+            var seen=new Set();
+            reply.edits.forEach(function (edit) {
+                if (!data.drafts.has(edit.key) || seen.has(edit.key) || typeof edit.remove!=='boolean' ||
+                    typeof edit.diameter!=='string' || typeof edit.depth!=='string') throw Error('R\u00e2nd editat neidentificat.');
+                seen.add(edit.key);
+                var draft=data.drafts.get(edit.key);
+                draft.remove=edit.remove;
+                draft.diameter=edit.diameter;
+                draft.depth=edit.depth;
+            });
+            data.rows.forEach(function(row) {
+                if (!seen.has(row.key)) {
+                    row.draft.remove=false;
+                    row.draft.diameter=row.draft.depth='';
+                }
+            });
             try {
                 var plan=FurnNew(data.rows);
-                if (plan.length===0) return [];
-                var removeCount=plan.filter(function (e){return e.remove;}).length;
-                var shared=plan.filter(function (e){return e.source.operations.length>1;}).length;
-                if ((removeCount || shared || filter.Value) &&
-                    !confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
-                             shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) continue;
-                return plan;
+                if (!plan.length) return [];
+                var removeCount=plan.filter(function(e){return e.remove;}).length;
+                var shared=plan.filter(function(e){return e.source.operations.length>1;}).length;
+                if (!(removeCount || shared || reply.filtered) ||
+                    confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
+                            shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) return plan;
             } catch(error) {alert(String(error.message || error));}
+            payload.profile=reply.profile;
+            payload.filtered=reply.filtered;
+            payload.rows.forEach(function(r){
+                var draft=data.drafts.get(r.key);
+                r.cells[7]=draft.remove;
+                r.cells[8]=draft.diameter;
+                r.cells[9]=draft.depth;
+            });
         }
     }
 
