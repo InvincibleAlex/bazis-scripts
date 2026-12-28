@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.5 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.6 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -125,7 +125,7 @@
         profile=profile || NUMINA;
         var t=op.panel.t, d=op.diameter, depth=op.real, limits=[], errors=[], doubts=[], notes=[];
         var face=op.side==='fa\u021b\u0103', blind=op.mode===2, through=op.mode===1;
-        var target=null, max=null, exact=null, allowed=null;
+        var nominalFix=null, target=null, max=null, exact=null, allowed=null;
         if (op.issue) doubts.push(op.issue);
         if (!positive(depth) || !positive(d)) {
             return {status:REVIEW,limit:'Date neconfirmate',advice:'Verific\u0103 diametrul \u0219i ad\u00e2ncimea',notes:doubts};
@@ -178,13 +178,17 @@
             else if (max!==null && depth>max+EPS) target=max;
             if (target!==null) {
                 notes.push('Ad\u00e2ncime efectiv\u0103 \u00een afara limitei');
-                if (!errors.length && !op.issue) errors.push(recommendation(op,target));
+                if (!errors.length && !op.issue) {
+                    errors.push(recommendation(op,target));
+                    if (!doubts.length && Number.isFinite(op.offset) && near(op.nominal-op.offset,op.real) &&
+                        near(op.source.diameter,d) && positive(op.nominal)) nominalFix=op.offset+target;
+                }
                 else errors.push('Verific\u0103 manual ad\u00e2ncimea nominal\u0103');
             }
         }
         if (op.issue) limits.push('verificare geometrie');
         return {status:errors.length?FAIL:doubts.length?REVIEW:OK,limit:limits.join(' \u00b7 '),
-            advice:errors.concat(doubts).join(' / '),notes:notes.concat(errors,doubts)};
+            advice:errors.concat(doubts).join(' / '),nominalFix:nominalFix,notes:notes.concat(errors,doubts)};
     }
 
     // CheckHole now uses the native Body association instead of testing a
@@ -521,7 +525,7 @@ $summary.Width=$bar.ClientSize.Width-(px 20)
 $summary.Anchor='Top,Left,Right'
 $summary.TextAlign='MiddleLeft'
 $summary.AutoEllipsis=$true
-$help=widget ([Windows.Forms.Label]::new()) $bottom 'mm nominali \u00b7 gol sau 0 = p\u0103streaz\u0103 \u00b7 \u0218terge = \u00d80 \u00d7 0' 10 8 570 30
+$help=widget ([Windows.Forms.Label]::new()) $bottom 'Dublu clic pe recomandare \u00b7 mm nominali \u00b7 gol sau 0 = p\u0103streaz\u0103 \u00b7 \u0218terge = \u00d80 \u00d7 0' 10 8 570 30
 $help.TextAlign='MiddleLeft'
 $help.AutoEllipsis=$true
 $help.Width=$bottom.ClientSize.Width-(px 245)
@@ -620,9 +624,120 @@ function isEdited($r) {
     return $false
 }
 function updateSummary {
-    $summary.Text=$state.stats+'   \u00b7   '+$state.edits+' editate'
+    $bad=$state.counts[0];$check=$state.counts[1]
+    $summary.Text=$payload.scope+'   \u00b7   '+$totalCount+' g\u0103uriri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$state.stats+'   \u00b7   '+$state.edits+' editate'
 }
+# Estimates travel over the existing local session. Only changed definitions
+# and their other receiving rows participate. Stale replies cannot win.
+function showEstimate($r) {
+    $state.counts[$r.statusOrder]-=$r.count
+    $v=$r.profiles[$state.profile]
+    $p=$r.preview
+    if($p -and $state.profile -eq 1 -and $p.status -ne 'Dezactivat'){$p=$v}
+    $r.cells[3]=$v.limit
+    $r.cells[4]=$v.status
+    $r.cells[5]=$v.advice
+    $r.statusOrder=$v.rank
+    if($p){
+        $r.cells[3]=$p.limit
+        $r.cells[4]=$v.status+[Environment]::NewLine+'Propus: '+$p.status
+        $r.cells[5]=$p.advice
+        $r.statusOrder=$p.rank
+    }
+    $state.counts[$r.statusOrder]+=$r.count
+    if($null -ne $r.line){
+        $r.line.Cells[4].Style.BackColor=$colors[$r.statusOrder]
+        if($r.line.Index -ge 0){$grid.InvalidateRow($r.line.Index)}
+    }
+}
+function queueEstimate($r,$dia,$dep) {
+    if($r.heading -or $r.locked){return}
+    $signature=@($r.cells[7],$dia,$dep) -join '|'
+    if($signature -ceq $r.signature){return}
+    $r.signature=$signature
+    foreach($key in @($r.key)+$r.links){
+        $item=$byKey[$key]
+        $item.rev++
+        $pendingRows[$key]=$item
+        $item.preview=@{status='Necesit\u0103 verificare';rank=1;limit=$item.profiles[0].limit;advice='Se verific\u0103...';fix=''}
+        showEstimate $item
+    }
+    updateSummary
+    $state.due=[DateTime]::UtcNow.AddMilliseconds(120)
+}
+$state.counts=@(0,0,0,0)
+$totalCount=($payload.rows | Measure-Object -Property count -Sum).Sum
+$byKey=@{}
+$pendingRows=@{}
+$state.due=[DateTime]::MinValue
+$checkReq=[IO.Path]::Combine($job,'check.req')
+$checkOut=[IO.Path]::Combine($job,'check.json')
+$checks=[Windows.Forms.Timer]::new()
+$checks.Interval=80
+$checks.add_Tick({
+    $cell=$grid.CurrentCell
+    if($grid.IsCurrentCellInEditMode -and $cell -and $cell.ColumnIndex -ge 8 -and $grid.EditingControl -is [Windows.Forms.TextBoxBase]){
+        $r=$state.view[$cell.RowIndex]
+        $d=$r.cells[8];$z=$r.cells[9]
+        if($cell.ColumnIndex -eq 8){$d=$grid.EditingControl.Text}else{$z=$grid.EditingControl.Text}
+        queueEstimate $r $d $z
+    }
+    if($state.waiting -and [IO.File]::Exists($checkOut)){
+        $answers=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($checkOut,$utf))
+        [IO.File]::Delete($checkOut)
+        $state.waiting=$false
+        $resized=@()
+        foreach($a in $answers){
+            $r=$byKey[$a.key]
+            if($r.rev -ne $a.rev){continue}
+            if($r.line.Index -ge 0){$resized+=$r.line.Index}
+            $r.preview=$a.view
+            showEstimate $r
+            if($state.sort -eq 4){$state.ordered=$null}
+        }
+        updateSummary
+        if($resized.Count){sizeRows $resized}
+    }
+    if($state.waiting -or !$pendingRows.Count -or [DateTime]::UtcNow -lt $state.due -or [IO.File]::Exists($checkReq)){return}
+    $batch=foreach($r in $pendingRows.Values){
+        $d=$r.cells[8];$z=$r.cells[9]
+        if($cell -and $cell.RowIndex -eq $r.line.Index -and $grid.EditingControl -is [Windows.Forms.TextBoxBase]){
+            if($cell.ColumnIndex -eq 8){$d=$grid.EditingControl.Text}
+            if($cell.ColumnIndex -eq 9){$z=$grid.EditingControl.Text}
+        }
+        @{key=$r.key;rev=$r.rev;remove=$r.cells[7];diameter=[string]$d;depth=[string]$z}
+    }
+    $json=ConvertTo-Json -InputObject @($batch) -Compress
+    [IO.File]::WriteAllText($checkReq+'.part',$json,$utf)
+    [IO.File]::Move($checkReq+'.part',$checkReq)
+    $state.waiting=$true
+    $pendingRows.Clear()
+})
+$grid.add_CellEndEdit({
+    param($o,$e)
+    if(!$state.rebuilding -and $e.RowIndex -ge 0 -and $e.ColumnIndex -ge 8){
+        $r=$state.view[$e.RowIndex]
+        queueEstimate $r $r.cells[8] $r.cells[9]
+    }
+})
+$grid.add_CellDoubleClick({
+    param($o,$e)
+    if($e.ColumnIndex -ne 5 -or $e.RowIndex -lt 0 -or $state.profile -ne 0){return}
+    $r=$state.view[$e.RowIndex]
+    if($r.heading -or $r.locked -or $r.cells[7]){return}
+    finishInput
+    $fix=if($r.preview){$r.preview.fix}else{$r.fix}
+    if(!$fix){return}
+    if(([string]$r.cells[9]).Trim() -and ([string]$r.cells[9]).Trim().Replace(',','.') -ne $fix.Replace(',','.')){
+        if([Windows.Forms.MessageBox]::Show($form,('\u00cenlocuie\u0219ti ad\u00e2ncimea introdus\u0103 cu '+$fix+' mm?'),'Recomandare','YesNo','Question','Button2') -ne 'Yes'){return}
+    }
+    if($r.preview -and $r.preview.fix -ne $fix){return}
+    $r.cells[9]=$fix
+    remember $r
+    $grid.InvalidateRow($e.RowIndex)
+})
 function remember($r) {
+    queueEstimate $r $r.cells[8] $r.cells[9]
     $changed=isEdited $r
     if($r.edited -eq $changed){return}
     $r.edited=$changed
@@ -707,8 +822,7 @@ $grid.add_CellContentClick({
             }
             if($state.details.ContainsKey($key)){
                 $probe.Stop()
-                $v=$r.profiles[$state.profile]
-                $box.Text=($state.details[$key]+[Environment]::NewLine+$v.limit+[Environment]::NewLine+$v.status+[Environment]::NewLine+$v.advice) -replace '\\r?\\n',[Environment]::NewLine
+                $box.Text=($state.details[$key]+[Environment]::NewLine+$r.cells[3]+[Environment]::NewLine+$r.cells[4]+[Environment]::NewLine+$r.cells[5]) -replace '\\r?\\n',[Environment]::NewLine
                 $box.SelectionStart=0
             } elseif(([DateTime]::UtcNow-$begin).TotalSeconds -gt 6){
                 $probe.Stop()
@@ -731,11 +845,12 @@ $one=px 41
 $band=px 27
 $pad=px 8
 $gap=px 12
-function sizeRows {
+function sizeRows($indices) {
     if($state.rebuilding -or !$state.view.Count){return}
     $widths=foreach($k in 0,3,4,5){$grid.Columns[$k].Width}
     $signature=$widths -join ':'
-    if($state.widths -eq $signature){return}
+    if($state.widths -ne $signature){$indices=0..($state.view.Count-1)}
+    elseif(!$indices.Count){return}
     $state.widths=$signature
     $grid.SuspendLayout()
     try {
@@ -744,7 +859,7 @@ function sizeRows {
         for($n=0;$n -lt 4;$n++){
             $sizes[$kinds[$n]]=[Drawing.Size]::new([Math]::Max(12,$widths[$n]-$gap),32000)
         }
-        for($i=0;$i -lt $state.view.Count;$i++){
+        foreach($i in $indices){
             $r=$state.view[$i]
             if($r.heading){$r.line.Height=$band;continue}
             $h=$one
@@ -775,10 +890,13 @@ foreach($name in $payload.groups){
 }
 foreach($r in $payload.rows){
     $groups[$r.group].Add($r)
-    $r | Add-Member -NotePropertyMembers @{edited=[bool](isEdited $r);line=$null;viewProfile=-1;statusOrder=0}
+    $r | Add-Member -NotePropertyMembers @{preview=$null;rev=0;signature='False||';edited=[bool](isEdited $r);line=$null;viewProfile=-1;statusOrder=0}
+    $state.counts[0]+=$r.count
+    $byKey[$r.key]=$r
     if($r.edited){$state.edits++}
 }
 $colors=@([Drawing.Color]::MistyRose,[Drawing.Color]::LemonChiffon,[Drawing.Color]::Honeydew,[Drawing.Color]::WhiteSmoke)
+foreach($r in $payload.rows){if($r.edited){queueEstimate $r $r.cells[8] $r.cells[9]}}
 function orderGroups {
     $items=[Collections.Generic.List[object]]::new()
     foreach($set in $groups){
@@ -811,20 +929,7 @@ function refreshView {
         $newProfile=$state.profile -ne $profile
         if($newProfile){
             $state.profile=$profile
-            $total=0
-            $bad=0
-            $check=0
-            foreach($r in $payload.rows){
-                $v=$r.profiles[$profile]
-                $total+=$r.count
-                if($v.bad){$bad+=$r.count}
-                if($v.review){$check+=$r.count}
-                $r.cells[3]=$v.limit
-                $r.cells[4]=$v.status
-                $r.cells[5]=$v.advice
-                $r.statusOrder=$v.rank
-            }
-            $state.totals=$payload.scope+'   \u00b7   '+$total+' g\u0103uriri pe panouri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat'
+            foreach($r in $payload.rows){showEstimate $r}
         }
         if(!$state.ordered -or ($newProfile -and $state.sort -eq 4)){orderGroups}
         $view=[Collections.Generic.List[object]]::new()
@@ -868,7 +973,7 @@ function refreshView {
             $native.Add($r.line)
         }
         if($native.Count){$grid.Rows.AddRange($native.ToArray())}
-        $state.stats=$state.totals+'   \u00b7   '+$shown+' r\u00e2nduri afi\u0219ate'
+        $state.stats=[string]$shown+' r\u00e2nduri afi\u0219ate'
         updateSummary
     } finally {$state.rebuilding=$false;$grid.ResumeLayout()}
     sizeRows
@@ -950,6 +1055,7 @@ $form.add_Shown({
         throw 'Fereastra nu este vizibil\u0103 pe ecran.'
     }
     [IO.File]::WriteAllText($signal,'shown',$utf)
+    $checks.Start()
     $watch.Start()
 })
 try {
@@ -962,6 +1068,7 @@ try {
         $reply=@{kind='apply';data=$state.result}
     }
 } finally {
+    $checks.Dispose()
     $watch.Dispose()
     $timer.Dispose()
     $form.Dispose()
@@ -995,7 +1102,100 @@ if([IO.Directory]::Exists($job)){
             }).join('\n')
         ].join('\n');
     }
+    // Preview only cached, plain operation data. Never modify a source or a draft here.
+    function suggestion(row, updates) {
+        if (row.previewLocked) return '';
+        var value='';
+        for (var i=0;i<row.ops.length;i++) {
+            var op=row.ops[i], src=op.source, edit=updates && updates.get(src.id);
+            var result=op.numina || validateNumina(op);
+            if (src.operations.length!==1 || !Number.isFinite(op.offset) ||
+                !near(op.nominal-op.offset,op.real) || !positive(result.nominalFix) ||
+                (edit && (edit.remove || edit.diameter!==null)) ||
+                !near(src.diameter,op.diameter) || !near(src.depth,op.nominal)) return '';
+            var next=mm(result.nominalFix);
+            if (i && value!==next) return '';
+            value=next;
+        }
+        return value;
+    }
+    function preview(row,updates) {
+        function uncertain(reason) {
+            return {status:REVIEW,limit:row.op.numina.limit,advice:reason,rank:1,fix:''};
+        }
+        var result=null, changed=false;
+        for (var i=0;i<row.ops.length;i++) {
+            var op=row.ops[i], src=op.source, edit=updates.get(src.id), v=op.numina;
+            if (edit) {
+                if (edit.invalid) return uncertain('Verific\u0103 valorile introduse.');
+                if (edit.remove) {
+                    v={status:'Dezactivat',limit:'\u2014',advice:'\u2014'};
+                } else {
+                    var dia=edit.diameter===null?src.diameter:edit.diameter;
+                    var dep=edit.depth===null?src.depth:edit.depth;
+                    if (op.issue || !near(src.diameter,op.diameter) || !near(src.depth,op.nominal) ||
+                        op.type===UNKNOWN || !positive(dep) || !positive(dia)) {
+                        return uncertain('Geometrie sau origine neconfirmat\u0103.');
+                    }
+                    var real=op.real;
+                    if (dep!==src.depth) {
+                        if (op.mode!==2 || !Number.isFinite(op.offset) || !near(src.depth-op.offset,op.real))
+                            return uncertain('P\u0103trundere efectiv\u0103 incert\u0103.');
+                        real=dep-op.offset;
+                        if (!positive(real) || (op.type===FACE && (!positive(op.panel.t) || real>=op.panel.t-EPS)))
+                            return uncertain('Verific\u0103 intrarea sau str\u0103pungerea panoului.');
+                    }
+                    var proposed=Object.assign({},op,{source:{diameter:dia,depth:dep},diameter:dia,
+                        nominal:dep,real:real,cup:cupRole(op.name,dia)});
+                    v=validateNumina(proposed);
+                }
+                changed=true;
+            }
+            if (result && (v.status!==result.status || v.limit!==result.limit || v.advice!==result.advice))
+                return uncertain('Rezultate diferite pentru opera\u021biile grupate.');
+            result=v;
+        }
+        if (!changed) return null;
+        return {status:result.status,limit:result.limit.replace(/\//g,'/ '),advice:result.advice || '\u2014',
+            rank:result.status===FAIL?0:result.status===REVIEW?1:result.status===OK?2:3,
+            fix:suggestion(row,updates)};
+    }
+    function previewBatch(rows,edits) {
+        var updates=new Map(), affected=[];
+        edits.forEach(function(e) {
+            var row=rows.get(e.key);
+            if (!row) throw Error('Identitate necunoscut\u0103.');
+            affected.push(row);
+            var change={remove:e.remove,diameter:null,depth:null};
+            try {
+                if (!e.remove) {
+                    change.diameter=parseInput(e.diameter);
+                    change.depth=parseInput(e.depth);
+                }
+            } catch (_) {change.invalid=true;}
+            row.sources.forEach(function(s) {
+                if (!change.invalid && !change.remove && change.diameter===null && change.depth===null) return;
+                var prev=updates.get(s.id);
+                if (prev && (prev.remove!==change.remove || prev.invalid || change.invalid ||
+                    (prev.diameter!==null && change.diameter!==null && prev.diameter!==change.diameter) ||
+                    (prev.depth!==null && change.depth!==null && prev.depth!==change.depth))) {
+                    updates.set(s.id,{invalid:true});
+                } else updates.set(s.id,{invalid:change.invalid,remove:change.remove,
+                    diameter:change.diameter===null && prev?prev.diameter:change.diameter,
+                    depth:change.depth===null && prev?prev.depth:change.depth});
+            });
+        });
+        return affected.map(function(row){return {key:row.key,view:preview(row,updates)};});
+    }
     function gridData(data) {
+        var owners=new Map();
+        data.rows.forEach(function(row){
+            row.previewLocked=!!blocked(row);
+            row.sources.forEach(function(src){
+                if (!owners.has(src.id)) owners.set(src.id,[]);
+                owners.get(src.id).push(row.key);
+            });
+        });
         var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
         function finite(n){return Number.isFinite(n)?n:Number.MAX_VALUE;}
         var rows=data.rows.map(function (row,order) {
@@ -1010,7 +1210,10 @@ if([IO.Directory]::Exists($job)){
             return {key:row.key,group:kinds.indexOf(op.type),count:row.ops.length,heading:false,
                 order:order,sortName:op.name.trim().replace(/\s+/g,' '),
                 dia:finite(op.source.diameter),dep:finite(op.source.depth),
-                profiles:views,locked:!!blocked(row),
+                fix:suggestion(row),links:Array.from(new Set(Array.from(row.sources.values()).reduce(function(keys,src){
+                    return src.operations.length>1 ? keys.concat(owners.get(src.id)) : keys;
+                },[]))).filter(function(k){return k!==row.key;}),
+                profiles:views,locked:row.previewLocked,
                 cells:[name+'\n'+lines[1],mm(op.source.diameter),mm(op.source.depth),'','','',
                     row.ops.length+' \u00b7 Detalii',row.draft.remove,row.draft.diameter,row.draft.depth]};
         });
@@ -1032,10 +1235,11 @@ if([IO.Directory]::Exists($job)){
         var answer=path.join(dir,'answer.json'), part=path.join(dir,'answer.part');
         var request=path.join(dir,'details.req'), readyInfo=path.join(dir,'details.txt');
         var inputPart=request+'.part', outputPart=readyInfo+'.part';
+        var check=path.join(dir,'check.req'), checked=path.join(dir,'check.json');
         var child=null, timer=null, closed=false, exited=false, fault=null;
         var started=Date.now(), heartbeat=0, ready=false, stage='lansare PowerShell', published=0;
         function clean() {
-            [input,phase,answer,part,request,readyInfo,inputPart,outputPart].forEach(function(f) {
+            [input,phase,answer,part,request,readyInfo,inputPart,outputPart,check,checked,check+'.part',checked+'.part'].forEach(function(f) {
                 try {fs.unlinkSync(f);} catch (_) {}
             });
             try {fs.rmdirSync(dir);} catch (_) {}
@@ -1064,6 +1268,14 @@ if([IO.Directory]::Exists($job)){
                 if (!ready && fs.existsSync(phase)) {
                     stage=fs.readFileSync(phase,'utf8').replace(/^\uFEFF/,'').trim() || stage;
                     if (stage==='shown') ready=true;
+                }
+                if (ready && !exited && fs.existsSync(check) && !fs.existsSync(checked) && !fs.existsSync(answer)) {
+                    var batch=JSON.parse(fs.readFileSync(check,'utf8').replace(/^\uFEFF/,''));
+                    var results=previewBatch(lookup,batch);
+                    results.forEach(function(item,i){item.rev=batch[i].rev;});
+                    fs.writeFileSync(checked+'.part',JSON.stringify(results),{flag:'wx',encoding:'utf8'});
+                    fs.renameSync(checked+'.part',checked);
+                    fs.unlinkSync(check);
                 }
                 // The detail request contains a display key, never a path or code.
                 if (ready && !exited && fs.existsSync(request) && !fs.existsSync(readyInfo) && !fs.existsSync(answer)) {
