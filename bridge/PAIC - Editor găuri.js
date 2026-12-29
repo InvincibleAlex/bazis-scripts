@@ -1,9 +1,10 @@
-﻿// PAIC-EG-01.7 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.8 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
 (function () {
     'use strict';
+    var Bytes=typeof Buffer!=='undefined' ? Buffer : require('buffer').Buffer;
     var EPS = 0.0001; // mm, numai pentru zgomotul de calcul al transform\u0103rilor
     var THROUGH = 'Str\u0103punse', FACE = 'Fa\u021b\u0103 panou', EDGE = 'Cant', UNKNOWN = 'Orientare de verificat';
     var OK = 'Conform', FAIL = 'Neconform', REVIEW = 'Necesit\u0103 verificare';
@@ -26,8 +27,8 @@
         if (/\b(pal|mdf)\b|(^|[^\u0430-\u044f])(\u043b?\u0434\u0441\u043f|\u043c\u0434\u0444)([^\u0430-\u044f]|$)/.test(s)) return 'PAL/MDF';
         return '';
     }
-    function cupRole(name, diameter) {
-        if (!near(diameter,NUMINA.cupDiameter)) return false;
+    function cupRole(name, diameter, baseProfile) {
+        if (!near(diameter,(baseProfile || NUMINA || originalProfile).cupDiameter)) return false;
         var s = normalized(name);
         if (/\b(placuta|surub|placa montaj|mounting plate)\b/.test(s)) return false;
         if (/\b(adaptor|accesoriu|coltar|amortizor|distantier|adapter|damper)\b/.test(s)) return null;
@@ -118,8 +119,11 @@
             if (!stat.isFile() || stat.size>65536) throw Error('Fi\u0219ier de profil invalid sau prea mare.');
             raw=fs.readFileSync(file,'utf8');
         }
+        return validateProfile(strictJson(raw,65536));
+    }
+    function strictJson(raw,cap){
         raw=raw.replace(/^\uFEFF/,'');
-        if (raw.length>65536) throw Error('Profil prea mare la citire.');
+        if (raw.length>cap) throw Error('Profil prea mare la citire.');
         if (raw.indexOf('\ufffd')!==-1) throw Error('Profilul trebuie salvat UTF-8.');
         // Validate JSON syntax first, then reject duplicate (even escaped) names at each level.
         var doc=JSON.parse(raw), stack=[], tokens=/"(?:\\.|[^"\\])*"\s*:?|[{}]/g, m;
@@ -132,7 +136,7 @@
                 keys.add(k);
             }
         }
-        return validateProfile(doc);
+        return doc;
     }
     function validateProfile(p) {
         function check(ok,k){if(!ok) throw Error('Profil NUMINA invalid sau incomplet: '+k);}
@@ -206,18 +210,331 @@
         p.validate=validateNumina;
         return p;
     }
-    var NUMINA;
-    try {NUMINA=readProfile();}
-    catch(e){
-        try {alert('PAIC-EG-01.7 / Necesit\u0103 verificare: '+String(e.message || e));}
-        finally {if (typeof Action!=='undefined' && typeof Action.Cancel==='function') Action.Cancel();}
-        return;
-    }
-    var profiles = [NUMINA, {name:'F\u0103r\u0103 restric\u021bii \u2013 Editor simplu',
+    var unrestricted = {name:'F\u0103r\u0103 restric\u021bii \u2013 Editor simplu',
         rules:['Editare liber\u0103 a valorilor nominale. C\u00e2mp gol = p\u0103streaz\u0103 valoarea.',
                '\u0218terge dezactiveaz\u0103 defini\u021bia original\u0103 prin \u00d80 \u0219i ad\u00e2ncime 0.',
                'Verific\u0103rile de identitate \u0219i de selec\u021bie se aplic\u0103 ambelor profiluri.'],
-        validate:function () { return {status:'Liber',limit:'F\u0103r\u0103 restric\u021bii',advice:'',notes:[]}; }}];
+        validate:function () { return {status:'Liber',limit:'F\u0103r\u0103 restric\u021bii',advice:'',notes:[]}; }};
+
+    // Schema 2 extends the flat schema 1 with editable operation rules.
+    // The factory snapshot is only used on an explicit Restore request.
+    var originalProfile={"schema":1,"name":"NUMINA","revision":"01.7-1","source":{"document":"NUMINA - BAZIS (RU), 1-6, 9","sha256":"C3C136361F3EFA79D6BF45A756282DF840D1668376C94611971BF7D6841010CF","sections":{"1":"Gauri oarbe si strapunse, diametre, adancimi si cupe","2":"Cant rezultat dupa retezare ABS","3":"Grosimi, fronturi frezate si dimensiuni de prelucrare","4":"Dublare aparenta","5":"Indicarea fetei blatului","6":"Zona decupajelor CNC","9":"Feronerie, acord client, fixare, rezistenta, asamblare si simetrie"}},"face":[5,7,8,10,15,18,20,30,35],"edge":[5,8],"blindMin":1,"edgeMax":34,"smallDiameter":3,"smallMax":5,"maxFace":{"16":13,"18":14},"cupDiameter":35,"cup16":12.5,"cup18":13.6,"cupFrom":18,"cupAt":16,"standard":[16,38],"throughOnly":10,"noFiber":3,"minPanel":[[200,60],[300,35]],"maxPanel":[4100,1400],"trimBelow":60,"trimBlank":110,"reference":"PAIC-EG-01.6","unit":"mm"};
+    var fileProfile=null, profileIssue='', catalog, profiles, NUMINA;
+    var unregulated={name:'Niciun profil',rules:[],validate:function(){return manual('Alege\u021bi un profil valid.');}};
+    function snapshot(obj){return JSON.parse(JSON.stringify(obj));}
+    function manual(msg){return {status:REVIEW,limit:'Control manual',advice:msg,notes:[msg]};}
+    function ensure(cond,msg){if(!cond) throw Error(msg);}
+    function attributes(o,keys){
+        ensure(o && typeof o==='object' && !Array.isArray(o) && Object.keys(o).length===keys.length &&
+            keys.every(function(k){return Object.prototype.hasOwnProperty.call(o,k);}),
+            'C\u00e2mpuri obligatorii: '+keys.join(', '));
+    }
+    function cleanLabel(x,n,tag){
+        ensure(typeof x==='string' && x.trim().length && x.length<=n && !/[\x00-\x1f]/.test(x),'C\u00e2mp invalid: '+tag);
+        return x.trim();
+    }
+    function labelKey(x){return normalized(x).replace(/\s+/g,' ');}
+    function baseData(p){
+        var copy=snapshot(p);
+        delete copy.rules;
+        return copy;
+    }
+    function canonical(obj){
+        if(Array.isArray(obj)) return '['+obj.map(canonical).join(',')+']';
+        if(!obj || typeof obj!=='object') return JSON.stringify(obj);
+        return '{'+Object.keys(obj).sort().map(function(k){
+            return JSON.stringify(k)+':'+canonical(obj[k]);
+        }).join(',')+'}';
+    }
+    var holeTypes=['Fa\u021b\u0103 oarb\u0103','Fa\u021b\u0103 str\u0103puns\u0103','Cant orb','Cant str\u0103puns'];
+    var policies=['Permis','Interzis','Verificare'];
+    var matchFields=['thickness','longSide','shortSide','diameter'];
+    var numericFields=matchFields.concat(['minDepth','maxDepth','exactDepth']);
+    var ruleKeys=['type','material','decision','exception','diameters','note'].concat(numericFields);
+    function checkRule(r){
+        attributes(r,ruleKeys);
+        ensure(holeTypes.indexOf(r.type)>=0 && policies.indexOf(r.decision)>=0 && typeof r.exception==='boolean','Tip, decizie sau excep\u021bie invalid\u0103.');
+        ensure(typeof r.material==='string' && typeof r.note==='string','Material sau not\u0103 invalid\u0103.');
+        r.material=cleanLabel(r.material.trim() || '*',120,'material');
+        r.note=r.note.trim();
+        ensure(!/[\x00-\x1f]/.test(r.note) && r.note.length<=240,'Not\u0103 invalid\u0103.');
+        function size(x){return positive(x) && x>EPS && Number.isSafeInteger(Math.round(x*1e5)) && Number(x.toFixed(5))===x;}
+        matchFields.forEach(function(k){
+            var v=r[k];
+            ensure(v===null || (Array.isArray(v) && v.length===2 && v.every(size) && v[0]<=v[1]),'Interval invalid: '+k);
+        });
+        ensure(!(r.longSide && r.shortSide && r.longSide[1]<r.shortSide[0]),'Lungime mai mic\u0103 dec\u00e2t l\u0103\u021bimea.');
+        ['minDepth','maxDepth','exactDepth'].forEach(function(k){ensure(r[k]===null || size(r[k]),'Ad\u00e2ncime invalid\u0103: '+k);});
+        ensure(Array.isArray(r.diameters) && r.diameters.length<=64 && r.diameters.every(size),'Diametre invalide.');
+        r.diameters.sort(function(a,b){return a-b;});
+        r.diameters.forEach(function(v,i){
+            ensure(!i || v-r.diameters[i-1]>2*EPS,'Diametre duplicate sau prea apropiate.');
+            ensure(inRange(r.diameter,v),'Diametru admis \u00een afara domeniului.');
+        });
+        var hasDepth=r.minDepth!==null || r.maxDepth!==null || r.exactDepth!==null;
+        ensure(!r.exactDepth || (!r.minDepth && !r.maxDepth),'Alege\u021bi o ad\u00e2ncime exact\u0103 sau intervalul min./max.');
+        ensure(!r.minDepth || !r.maxDepth || r.minDepth<=r.maxDepth,'Ad\u00e2ncime minim\u0103 peste maxim.');
+        if(r.decision==='Permis'){
+            ensure(r.diameters.length,'Indica\u021bi diametrele admise.');
+            if(r.type==='Fa\u021b\u0103 oarb\u0103' && r.thickness && (r.exactDepth || r.minDepth))
+                ensure((r.exactDepth || r.minDepth)<r.thickness[0]-EPS,'Ad\u00e2ncimea dep\u0103\u0219e\u0219te suportul.');
+        } else ensure(!hasDepth && !r.diameters.length,'Pentru restric\u021bii folosi\u021bi domeniul \u00d8/interval \u0219i l\u0103sa\u021bi limitele libere.');
+        return r;
+    }
+    function inRange(pair,x){return !pair || (x>=pair[0]-EPS && x<=pair[1]+EPS);}
+    function materialMatch(pattern,actual){
+        return pattern===actual || actual.split(/[^a-z0-9\u0400-\u04ff]+/).indexOf(pattern)>=0;
+    }
+    function overlaps(a,b){
+        if(a.type!==b.type || (a.material!=='*' && b.material!=='*' && !materialMatch(labelKey(a.material),labelKey(b.material)) && !materialMatch(labelKey(b.material),labelKey(a.material)))) return false;
+        return matchFields.every(function(k){
+            return !a[k] || !b[k] || (a[k][0]<=b[k][1]+2*EPS && b[k][0]<=a[k][1]+2*EPS);
+        });
+    }
+    function validateCustom(p){
+        attributes(p,['schema','name','revision','date','source','base','rules']);
+        ensure(p.schema===2,'Versiune de profil incompatibil\u0103.');
+        p.name=cleanLabel(p.name,64,'denumire');
+        ensure(!/^(numina\b|fara restrictii\b|niciun profil\b)/.test(labelKey(p.name)),'Denumire protejat\u0103. Alege\u021bi o denumire proprie.');
+        p.revision=cleanLabel(p.revision,48,'revizie');
+        p.source=cleanLabel(p.source,240,'sursa regulilor');
+        ensure(typeof p.date==='string' && /^\d{4}-\d\d-\d\d$/.test(p.date) &&
+            Number.isFinite(Date.parse(p.date)) && new Date(p.date).toISOString().slice(0,10)===p.date,'Data trebuie s\u0103 fie AAAA-LL-ZZ.');
+        if(p.base!==null) validateProfile(snapshot(p.base));
+        ensure(Array.isArray(p.rules) && p.rules.length<=300,'Lista de reguli lipse\u0219te sau dep\u0103\u0219e\u0219te 300 de pozi\u021bii.');
+        p.rules.forEach(function(q,i) {
+            try {checkRule(q);} catch(e){throw Error('Regula '+(i+1)+': '+e.message);}
+            for(var j=0;j<i;j++){
+                if(q.exception===p.rules[j].exception && overlaps(q,p.rules[j]))
+                    throw Error('Conflict \u00eentre regulile '+(j+1)+' \u0219i '+(i+1)+'. Restr\u00e2nge\u021bi domeniul sau marca\u021bi excep\u021bia.');
+            }
+        });
+        return p;
+    }
+    function ruleText(r){
+        function range(a){return a.map(mm).join('\u2026');}
+        return [r.exception?'Excep\u021bie':'',r.type,r.material,r.thickness?'t '+range(r.thickness):'',
+            r.longSide?'L '+range(r.longSide):'',r.shortSide?'l '+range(r.shortSide):'',
+            r.diameter?'pentru \u00d8 '+range(r.diameter):'',r.decision,r.diameters.length?'\u00d8 '+r.diameters.map(mm).join('; '):'',
+            r.minDepth?'min. '+mm(r.minDepth):'',r.maxDepth?'max. '+mm(r.maxDepth):'',
+            r.exactDepth?'exact '+mm(r.exactDepth):'',r.note].filter(Boolean).join(' \u00b7 ');
+    }
+    function customProfile(doc){
+        var base=doc.base && validateProfile(snapshot(doc.base));
+        var index=doc.rules.filter(function(r){return r.exception;}).concat(doc.rules.filter(function(r){return !r.exception;}));
+        return {name:doc.name,doc:doc,revision:doc.revision,validate:checkOperation,
+            rules:[doc.name+' / '+doc.revision+' / '+doc.date+' / '+doc.source,
+                'Excep\u021bii, apoi reguli proprii, apoi baza declarat\u0103. Ad\u00e2ncimi efective \u00een mm.'].concat(
+                index.map(ruleText),base?['Baz\u0103 mo\u0219tenit\u0103:'].concat(base.rules):['F\u0103r\u0103 regul\u0103: necesit\u0103 verificare.']),
+        };
+        function checkOperation(op){
+            var panel=op.panel, d=op.diameter, z=op.real;
+            if(op.issue || op.type===UNKNOWN || (op.type===THROUGH && op.side!=='cant' && op.side!=='fa\u021b\u0103') || !positive(d) || !positive(z) || !positive(panel.t))
+                return manual(op.issue || 'Date geometrice insuficiente.');
+            var kind=op.type===FACE?0:op.type===EDGE?2:op.side==='cant'?3:1;
+            var dims=[panel.t,Math.max(panel.w,panel.h),Math.min(panel.w,panel.h),d];
+            for(var i=0;i<index.length;i++){
+                var r=index[i], unsure=false;
+                if(r.type!==holeTypes[kind]) continue;
+                if(r.material!=='*'){
+                    var mat=labelKey(r.material), support=labelKey(panel.mat);
+                    if(!support) unsure=true;
+                    else if(!materialMatch(mat,support)) continue;
+                }
+                var matched=matchFields.every(function(k,n) {
+                    if(!r[k]) return true;
+                    if(!positive(dims[n])) {unsure=true;return true;}
+                    return inRange(r[k],dims[n]);
+                });
+                if(!matched) continue;
+                if(unsure) return manual('Suport sau dimensiuni neconfirmate: '+ruleText(r));
+                var label=ruleText(r);
+                for(var j=i+1;j<index.length && index[j].exception===r.exception;j++){
+                    var other=index[j];
+                    if(other.type===r.type && (other.material==='*' || materialMatch(labelKey(other.material),labelKey(panel.mat))) &&
+                        matchFields.every(function(k,n){return inRange(other[k],dims[n]);}))
+                        return manual('Mai multe reguli aplicabile aceluia\u0219i suport.');
+                }
+                function decision(status,advice,fix){
+                    return {status:status,limit:label,advice:advice,notes:[label,advice],nominalFix:fix};
+                }
+                if(r.decision==='Interzis') return decision(FAIL,r.note || 'Opera\u021biune interzis\u0103');
+                if(r.decision==='Verificare') return decision(REVIEW,r.note || 'Verificare manual\u0103');
+                if(!r.diameters.some(function(v){return near(v,d);})) return decision(FAIL,'\u00d8 neadmis. Verifica\u021bi compatibilitatea feroneriei.');
+                if(!op.source || !near(op.source.diameter,d)) return decision(REVIEW,'Diametrul nominal difer\u0103 de cel efectiv.');
+                var target=null;
+                if(r.exactDepth && !near(z,r.exactDepth)) target=r.exactDepth;
+                if(r.minDepth && z<r.minDepth-EPS) target=r.minDepth;
+                if(r.maxDepth && z>r.maxDepth+EPS) target=r.maxDepth;
+                if(kind===1 || kind===3) return target ? decision(FAIL,'Verifica\u021bi str\u0103pungerea \u0219i grosimea.') : decision(OK,r.note);
+                if(!Number.isFinite(op.offset) || op.offset<0 || !near(op.nominal-op.offset,z))
+                    return decision(REVIEW,'Confirma\u021bi originea efectiv\u0103.');
+                if(kind===0 && (target || z)>=panel.t-EPS) return decision(REVIEW,'Verifica\u021bi str\u0103pungerea panoului.');
+                if(!target) return r.exactDepth || (r.minDepth && r.maxDepth) ? decision(OK,r.note) :
+                    decision(REVIEW,'Limite de ad\u00e2ncime incomplete.');
+                var fix=op.offset+target;
+                if(!near(Number(mm(fix).replace(',','.'))-op.offset,target)) return decision(REVIEW,'Precizie insuficient\u0103.');
+                return decision(FAIL,recommendation(op,target),r.exactDepth || (r.minDepth && r.maxDepth)?fix:null);
+            }
+            return base?base.validate(Object.assign({},op,{cup:cupRole(op.name,d,base)}),base):manual('Nicio regul\u0103 pentru aceast\u0103 opera\u021biune.');
+        }
+    }
+    function technologySnapshot() {
+        var path=require('path'), fs=require('fs');
+        var file=path.join(process.env.LOCALAPPDATA || require('os').homedir(),'PAIC','Editor-gauri','profiles.json');
+        var version=0, fault='', restored=false, entries=[], raw=null, storageError='';
+        function verify(entries){
+            ensure(Array.isArray(entries) && entries.length<=64,'Maximum 64 de profiluri.');
+            var names=new Set();
+            entries.forEach(function(doc){
+                validateCustom(doc);
+                var key=labelKey(doc.name);
+                ensure(!names.has(key),'Denumire duplicat\u0103: '+doc.name);
+                names.add(key);
+            });
+        }
+        try {
+            fileProfile=readProfile();
+            ensure(canonical(baseData(fileProfile))===canonical(originalProfile),'Profil modificat. Importa\u021bi-l ca profil propriu.');
+        } catch(e) {fault=String(e.message || e);fileProfile=null;}
+        try {
+            if(fs.existsSync(file)){
+                ensure(fs.statSync(file).size<=4194304,'Registru prea mare.');
+                raw=fs.readFileSync(file,'utf8');
+                var doc=strictJson(raw,4194304);
+                attributes(doc,['schema','version','restored','profiles']);
+                ensure(doc.schema===1 && Number.isSafeInteger(doc.version) && doc.version>0 &&
+                    typeof doc.restored==='boolean','Revizie registru invalid\u0103.');
+                verify(doc.profiles);
+                entries=doc.profiles;version=doc.version;restored=doc.restored;
+            }
+        } catch(err){storageError='Registru invalid: '+file+' / '+String(err.message || err);}
+        function commit(items,recover) {
+            var next=version+1, folder=path.dirname(file), lock=file+'.lock', part=file+'.part';
+            verify(items);
+            var contents=JSON.stringify({schema:1,version:next,restored:recover,profiles:items},null,2)+'\n';
+            items.forEach(function(doc){ensure(Bytes.byteLength(JSON.stringify(doc,null,2),'utf8')<262144,'Profil prea mare pentru transfer JSON.');});
+            ensure(Bytes.byteLength(contents,'utf8')<=4194304,'Registru prea mare.');
+            if(!fs.existsSync(folder)) {
+                if(!fs.existsSync(path.dirname(folder))){
+                    try {fs.mkdirSync(path.dirname(folder));} catch(e){if(e.code!=='EEXIST') throw e;}
+                }
+                try {fs.mkdirSync(folder);} catch(e){if(e.code!=='EEXIST') throw e;}
+            }
+            var fd, owned=false, writing=false;
+            try {
+                fd=fs.openSync(lock,'wx');owned=true;fs.closeSync(fd);fd=null;
+                var before=fs.existsSync(file)?fs.readFileSync(file,'utf8'):null;
+                ensure(before===raw,'Registrul a fost schimbat de alt\u0103 sesiune. Redeschide\u021bi editorul.');
+                fd=fs.openSync(part,'wx');writing=true;
+                fs.writeFileSync(fd,contents,'utf8');fs.fsyncSync(fd);fs.closeSync(fd);fd=null;
+                ensure(fs.readFileSync(part,'utf8')===contents,'Scriere incomplet\u0103.');
+                fs.renameSync(part,file);writing=false;
+                entries=items;restored=recover;version=next;raw=contents;storageError='';
+            } finally {
+                if(fd!=null) try{fs.closeSync(fd);}catch(_){}
+                if(writing) try{fs.unlinkSync(part);}catch(_){}
+                if(owned) try{fs.unlinkSync(lock);}catch(_){}
+            }
+        }
+        function rebuild(){
+            NUMINA=(restored && validateProfile(snapshot(originalProfile))) || fileProfile || null;
+            profileIssue=[NUMINA?'':fault,storageError].filter(Boolean).join(' / ');
+            profiles=[NUMINA || unregulated,unrestricted].concat(entries.map(customProfile));
+        }
+        function admin(req){
+            var n=req.index, pos=n-2, list=snapshot(entries), item, selected=n;
+            ensure(req.version===version && Number.isSafeInteger(n) && (profiles[n] || (req.action==='save' && req.create===true && n===profiles.length)),'List\u0103 modificat\u0103. Redeschide\u021bi editorul.');
+            function jsonPath(){
+                ensure(typeof req.path==='string' && path.isAbsolute(req.path) && /\.json$/i.test(req.path) &&
+                    path.resolve(req.path).toLowerCase()!==path.resolve(file).toLowerCase(),'Alege\u021bi un alt fi\u0219ier JSON.');
+                return req.path;
+            }
+            function send(doc){
+                var out=jsonPath(), text=JSON.stringify(doc,null,2)+'\n';
+                fs.writeFileSync(out,text,{encoding:'utf8',flag:'wx'});
+                return {message:'JSON exportat: '+out};
+            }
+            if(req.action==='export'){
+                ensure(n!==1 && profiles[n]!==unregulated,'Profilul nu poate fi exportat.');
+                return send(n===0?baseData(NUMINA):list[pos]);
+            }
+            if(req.action==='import'){
+                var input=jsonPath();
+                ensure(fs.statSync(input).isFile() && fs.statSync(input).size<=262144,'Fi\u0219ier JSON nevalid sau prea mare.');
+                item=strictJson(fs.readFileSync(input,'utf8'),262144);
+                if(item.schema===1){
+                    var legacy=validateProfile(item);
+                    item={schema:2,name:'Import '+legacy.revision,revision:legacy.revision,date:new Date().toISOString().slice(0,10),
+                        source:legacy.source.document,base:baseData(legacy),rules:[]};
+                }
+                return {draft:validateCustom(item)};
+            }
+            if(req.action==='restore'){
+                ensure(!storageError,'Remedia\u021bi mai \u00eent\u00e2i registrul de profiluri: '+file);
+                commit(list,true);
+                fileProfile=validateProfile(snapshot(originalProfile));
+                selected=0;
+            } else {
+                ensure(!storageError,'Registru deteriorat. Verifica\u021bi '+file);
+                if(req.action==='delete'){
+                    ensure(pos>=0 && pos<list.length,'Profil protejat.');
+                    list.splice(pos,1); selected=0;
+                } else {
+                    ensure(req.action==='save','Ac\u021biune necunoscut\u0103.');
+                    item=validateCustom(snapshot(req.doc));
+                    ensure(pos>=0 && pos<=list.length && (pos<list.length || req.create===true),'Original protejat.');
+                    ensure(req.create===true || list[pos].revision!==item.revision,'Actualiza\u021bi revizia \u00eenainte de salvare.');
+                    if(req.create===true) {selected=list.length+2;list.push(item);}
+                    else list[pos]=item;
+                }
+                commit(list,restored);
+            }
+            rebuild();
+            return {selected:selected};
+        }
+        rebuild();
+        return {admin:admin,metadata:function(){
+            return {file:file,version:version,warning:profileIssue,types:holeTypes,policies:policies,
+                profiles:profiles.map(function(p,i){return {name:p.name,rules:p.rules,doc:i===0 && NUMINA ?baseData(NUMINA):p.doc || null};})};
+        }};
+    }
+    function evaluateOperation(op,p){
+        return p===NUMINA && op.numina || p.validate(op,p);
+    }
+    function rowAssessment(row,p){
+        var first=evaluateOperation(row.op,p);
+        if(p!==NUMINA && p!==unrestricted && row.ops.length>1){
+            for(var i=1;i<row.ops.length;i++){
+                var v=evaluateOperation(row.ops[i],p);
+                if(first.status!==v.status || first.limit!==v.limit || first.advice!==v.advice)
+                    return manual('Rezultate diferite \u00een grup. Verifica\u021bi receptoarele \u00een Detalii.');
+            }
+        }
+        return first;
+    }
+    function profileView(row,p){
+        var v=present(row,p);
+        return {limit:v.cols[3].replace(/\//g,'/ '),status:v.status,advice:v.cols[5],
+            bad:v.status===FAIL,review:v.status===REVIEW,pass:v.status===OK,fix:suggestion(row,null,p),
+            rank:v.status===FAIL?0:v.status===REVIEW?1:v.status===OK?2:3};
+    }
+    function adminMessage(req,payload,lookup){
+        var response=catalog.admin(req);
+        if(response.selected!==undefined){
+            payload.technology=catalog.metadata();
+            payload.profiles=payload.technology.profiles;
+            payload.profile=response.selected;
+            response.meta=payload.technology;
+            response.records=payload.rows.map(function(r){
+                var row=lookup.get(r.key);
+                return {key:r.key,profiles:profiles.map(function(p){return profileView(row,p);})};
+            });
+            payload.rows.forEach(function(r,i){r.profiles=response.records[i].profiles;});
+        }
+        return response;
+    }
+    catalog=technologySnapshot();
 
     function recommendation(op, target) {
         if (!Number.isFinite(op.offset) || !positive(op.nominal) ||
@@ -448,7 +765,7 @@
         var signature=cache && JSON.stringify(conditions);
         var rule=cache && cache.get(signature);
         if (!rule) {
-            rule=NUMINA.validate(op,NUMINA);
+            rule=NUMINA ? NUMINA.validate(op,NUMINA) : unregulated.validate(op);
             if (cache) cache.set(signature,rule);
         }
         op.numina=rule;
@@ -655,7 +972,7 @@
         return name+'\n'+context+(op.type===THROUGH ? ' \u00b7 '+op.side : '');
     }
     function present(row, profile) {
-        var op=row.op, result=profile===NUMINA && op.numina || profile.validate(op,profile);
+        var op=row.op, result=rowAssessment(row,profile);
         var warning=blocked(row);
         var info=result.advice;
         if (warning) info=warning+' '+info;
@@ -692,12 +1009,12 @@ try {
     $inputFile=[IO.Path]::Combine($job,'inventory.json')
     $payload=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($inputFile,$utf))
     [IO.File]::Delete($inputFile)
-    if(!$payload.rows.Count){throw 'Inventar lips\u0103.'}
+    if($null -eq $payload.rows){throw 'Inventar lips\u0103.'}
     $phase='ini\u021bializarea grilei'
     [IO.File]::WriteAllText($signal,$phase,$utf)
 $form=[Windows.Forms.Form]::new()
 $form.Text='PAIC \u2013 Editor g\u0103uri'
-$form.Text+='  01.7 / '+$payload.revision
+$form.Text+='  01.8'
 $form.StartPosition='Manual'
 $form.ShowInTaskbar=$true
 $form.Font=[Drawing.Font]::new('Segoe UI',9)
@@ -717,12 +1034,19 @@ function widget($control,$parent,$caption,$x,$y,$w,$h){
     $parent.Controls.Add($control)
     return $control
 }
-$bar=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 68
+$tabs=widget ([Windows.Forms.TabControl]::new()) $form '' 0 0 850 500
+$tabs.Dock='Fill'
+$editor=[Windows.Forms.TabPage]::new('Editor g\u0103uri')
+$settings=[Windows.Forms.TabPage]::new('Set\u0103ri profiluri')
+$tabs.TabPages.Add($editor)
+$tabs.TabPages.Add($settings)
+$bar=widget ([Windows.Forms.Panel]::new()) $editor '' 0 0 860 68
 $bar.Dock='Top'
-$bottom=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 46
+$bottom=widget ([Windows.Forms.Panel]::new()) $editor '' 0 0 860 46
 $bottom.Dock='Bottom'
 $choice=widget ([Windows.Forms.ComboBox]::new()) $bar '' 10 8 254 26
 $choice.DropDownStyle='DropDownList'
+$choice.DropDownWidth=px 470
 foreach($p in $payload.profiles){[void]$choice.Items.Add($p.name)}
 $choice.SelectedIndex=$payload.profile
 $filter=widget ([Windows.Forms.ComboBox]::new()) $bar '' 278 8 246 27
@@ -750,7 +1074,7 @@ $cancel.DialogResult='Cancel'
 $form.CancelButton=$cancel
 $grid=[Windows.Forms.DataGridView]::new()
 $grid.Dock='Fill'
-$form.Controls.Add($grid)
+$editor.Controls.Add($grid)
 $grid.BringToFront()
 $grid.AllowUserToAddRows=$false
 $grid.AllowUserToDeleteRows=$false
@@ -869,7 +1193,7 @@ function queueEstimate($r,$dia,$dep) {
         $item=$byKey[$key]
         $item.rev++
         $pendingRows[$key]=$item
-        $item.preview=@{status='Necesit\u0103 verificare';rank=1;limit=$item.profiles[0].limit;advice='Se verific\u0103...';fix=''}
+        $item.preview=@{status='Necesit\u0103 verificare';rank=1;limit=$item.profiles[$state.profile].limit;advice='Se verific\u0103...';fix=''}
         showEstimate $item
     }
     updateSummary
@@ -915,7 +1239,7 @@ $checks.add_Tick({
             if($cell.ColumnIndex -eq 8){$d=$grid.EditingControl.Text}
             if($cell.ColumnIndex -eq 9){$z=$grid.EditingControl.Text}
         }
-        @{key=$r.key;rev=$r.rev;remove=$r.cells[7];diameter=[string]$d;depth=[string]$z}
+        @{profile=$state.profile;key=$r.key;rev=$r.rev;remove=$r.cells[7];diameter=[string]$d;depth=[string]$z}
     }
     $json=ConvertTo-Json -InputObject @($batch) -Compress
     [IO.File]::WriteAllText($checkReq+'.part',$json,$utf)
@@ -932,11 +1256,11 @@ $grid.add_CellEndEdit({
 })
 $grid.add_CellDoubleClick({
     param($o,$e)
-    if($e.ColumnIndex -ne 5 -or $e.RowIndex -lt 0 -or $state.profile -ne 0){return}
+    if($e.ColumnIndex -ne 5 -or $e.RowIndex -lt 0 -or $state.profile -eq 1){return}
     $r=$state.view[$e.RowIndex]
     if($r.heading -or $r.locked -or $r.cells[7]){return}
     finishInput
-    $fix=if($r.preview){$r.preview.fix}else{$r.fix}
+    $fix=if($r.preview){$r.preview.fix}else{$r.profiles[$state.profile].fix}
     if(!$fix){return}
     if(([string]$r.cells[9]).Trim() -and ([string]$r.cells[9]).Trim().Replace(',','.') -ne $fix.Replace(',','.')){
         if([Windows.Forms.MessageBox]::Show($form,('\u00cenlocuie\u0219ti ad\u00e2ncimea introdus\u0103 cu '+$fix+' mm?'),'Recomandare','YesNo','Question','Button2') -ne 'Yes'){return}
@@ -1139,7 +1463,15 @@ function refreshView {
         $newProfile=$state.profile -ne $profile
         if($newProfile){
             $state.profile=$profile
-            foreach($r in $payload.rows){showEstimate $r}
+            $pendingRows.Clear()
+            foreach($r in $payload.rows){
+                $r.rev++
+                $r.preview=$null
+                $r.signature='|reset|'
+                $r.viewProfile=-1
+                showEstimate $r
+            }
+            foreach($r in $payload.rows){if($r.edited){queueEstimate $r $r.cells[8] $r.cells[9]}}
         }
         if(!$state.ordered -or ($newProfile -and $state.sort -eq 4)){orderGroups}
         $view=[Collections.Generic.List[object]]::new()
@@ -1201,7 +1533,7 @@ $grid.add_ColumnHeaderMouseClick({
     refreshView
 })
 $rules.add_Click({[void][Windows.Forms.MessageBox]::Show($form,($payload.profiles[$choice.SelectedIndex].rules -join ([Environment]::NewLine+[Environment]::NewLine)),'Reguli profil')})
-$choice.add_SelectedIndexChanged({refreshView})
+$choice.add_SelectedIndexChanged({if(!$state.rebuilding){refreshView}})
 $filter.add_SelectedIndexChanged({refreshView})
 $grid.add_RowLeave({
     if($state.prune -and !$state.rebuilding){
@@ -1219,6 +1551,7 @@ $timer.Interval=160
 $timer.add_Tick({$timer.Stop();sizeRows})
 $grid.add_SizeChanged({if(!$state.rebuilding){$timer.Stop();$timer.Start()}})
 $apply.add_Click({
+    if($choice.SelectedIndex -eq 0 -and !$payload.profiles[0].doc){$tabs.SelectedIndex=1;return}
     try {finishInput} catch {
         [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'Verific\u0103 valoarea')
         return
@@ -1272,8 +1605,320 @@ $form.add_Shown({
     $checks.Start()
     $watch.Start()
 })
+$admin=@{busy=$false;loading=$false;draft=$false;dirty=$false;index=0;doc=$null}
+# The editor owns the only Apply action. Profile commands only exchange JSON.
+$settings.AutoScroll=$true
+$settings.AutoScrollMinSize=[Drawing.Size]::new((px 865),(px 443))
+$head=widget ([Windows.Forms.Panel]::new()) $settings '' 0 0 860 174
+$head.Dock='Top'
+$list=widget ([Windows.Forms.ComboBox]::new()) $head '' 8 8 220 28
+$list.DropDownStyle='DropDownList'
+$list.DropDownWidth=px 470
+function btn($t,$x,$w){return widget ([Windows.Forms.Button]::new()) $head $t $x 5 $w 30}
+$newP=btn 'Nou' 233 55
+$copyP=btn 'Duplic\u0103' 290 72
+$deleteP=btn '\u0218terge' 364 64
+$importP=btn 'Import' 430 65
+$exportP=btn 'Export' 497 65
+$restoreP=btn 'Restaurare NUMINA' 564 145
+$useP=btn 'Folose\u0219te \u00een editor' 711 146
+function field($label,$x,$w){
+    [void](widget ([Windows.Forms.Label]::new()) $head $label $x 41 $w 19)
+    return widget ([Windows.Forms.TextBox]::new()) $head '' $x 61 $w 24
+}
+$nameP=field 'Denumire' 8 209
+$revP=field 'Revizie' 224 105
+$dateP=field 'Data (AAAA-LL-ZZ)' 336 128
+$srcP=field 'Sursa regulilor' 471 385
+$srcP.Anchor='Top,Left,Right'
+$hintP=widget ([Windows.Forms.Label]::new()) $head 'mm \u00b7 interval: 16..38 sau 18 \u00b7 diametre: 3; 5; 8 \u00b7 material: * sau PAL, MDF etc. \u00b7 Excep\u021biile au prioritate.' 8 90 845 21
+$addP=widget ([Windows.Forms.Button]::new()) $head 'Adaug\u0103 regul\u0103' 8 114 130 29
+$removeP=widget ([Windows.Forms.Button]::new()) $head 'Elimin\u0103 regula' 141 114 125 29
+$saveP=widget ([Windows.Forms.Button]::new()) $head 'Salveaz\u0103 profilul' 270 114 138 29
+$resetP=widget ([Windows.Forms.Button]::new()) $head 'Renun\u021b\u0103 la edit\u0103ri' 412 114 148 29
+$statusP=widget ([Windows.Forms.Label]::new()) $head '' 8 147 845 24
+$statusP.Anchor='Top,Left,Right'
+$statusP.AutoEllipsis=$true
+$statusP.ForeColor=[Drawing.Color]::DarkBlue
+$pages=widget ([Windows.Forms.TabControl]::new()) $settings '' 0 0 860 260
+$pages.Dock='Fill'
+$pages.BringToFront()
+$mainP=[Windows.Forms.TabPage]::new('Reguli proprii')
+$baseP=[Windows.Forms.TabPage]::new('Limite mo\u0219tenite')
+$pages.TabPages.Add($mainP)
+$book=widget ([Windows.Forms.DataGridView]::new()) $mainP '' 0 0 850 250
+$book.Dock='Fill'
+$book.AllowUserToAddRows=$false
+$book.AllowUserToDeleteRows=$false
+$book.RowHeadersWidth=px 32
+$book.ColumnHeadersHeight=px 44
+$book.AutoSizeColumnsMode='None'
+$book.EditMode='EditOnEnter'
+$names='type','material','thickness','longSide','shortSide','diameter','decision','exception','diameters','minDepth','maxDepth','exactDepth','note'
+$labels='G\u0103urire','Suport','Grosime','Lungime','L\u0103\u021bime','\u00d8 vizat','Decizie','Excep\u021bie','\u00d8 admise','Ad. min.','Ad. max.','Ad. fix\u0103','Observa\u021bii'
+$widths=145,95,78,80,74,72,100,72,108,66,66,68,192
+for($k=0;$k -lt $names.Count;$k++){
+    $col=[Windows.Forms.DataGridViewTextBoxColumn]::new()
+    if($k -eq 0 -or $k -eq 6){
+        $col=[Windows.Forms.DataGridViewComboBoxColumn]::new()
+        if(!$k){$col.Items.AddRange([object[]]$payload.technology.types)}
+        else{$col.Items.AddRange([object[]]$payload.technology.policies)}
+    }
+    if($k -eq 7){$col=[Windows.Forms.DataGridViewCheckBoxColumn]::new()}
+    $col.Name=$names[$k]
+    $col.HeaderText=$labels[$k]
+    $col.Width=px $widths[$k]
+    $col.SortMode='NotSortable'
+    [void]$book.Columns.Add($col)
+}
+$book.Columns[0].Frozen=$true
+$book.Columns[7].ToolTipText='Excep\u021biile au prioritate fa\u021b\u0103 de regulile generale. Evita\u021bi suprapunerile pe acela\u0219i nivel.'
+$book.Columns[5].ToolTipText='Interval de aplicare. \u00cen afara intervalului, regula nu se aplic\u0103.'
+$book.Columns[8].ToolTipText='Pentru Permis, lista complet\u0103 separat\u0103 cu ; . Pentru Interzis sau Verificare, l\u0103sa\u021bi liber.'
+$book.add_DataError({param($sender,$eventArgs);$eventArgs.ThrowException=$false;noteP $eventArgs.Exception.Message})
+$limits=widget ([Windows.Forms.DataGridView]::new()) $baseP '' 0 0 850 250
+$limits.Dock='Fill'
+$limits.AllowUserToAddRows=$limits.AllowUserToDeleteRows=$false
+[void]$limits.Columns.Add('param','Parametru (mm)')
+[void]$limits.Columns.Add('value','Valori \u00b7 separator ;')
+$limits.Columns[0].ReadOnly=$true
+$limits.AutoSizeColumnsMode='Fill'
+function noteP($msg){[void][Windows.Forms.MessageBox]::Show($form,[string]$msg,'Profiluri','OK','Warning')}
+function yesP($msg){return [Windows.Forms.MessageBox]::Show($form,$msg,'Profiluri','YesNo','Question','Button2') -eq 'Yes'}
+function discardP {return !$admin.dirty -or (yesP 'Abandona\u021bi modific\u0103rile nesalvate ale profilului?')}
+function touchP {if(!$admin.loading -and !$book.ReadOnly){$admin.dirty=$true;$statusP.Text='Modific\u0103ri nesalvate'}}
+function strP($x){return [Convert]::ToString($x,[Globalization.CultureInfo]::InvariantCulture)}
+function addPRow($rule){
+    $idx=$book.Rows.Add()
+    foreach($key in $names){
+        $value=$rule.$key
+        if($key -eq 'exception'){$book.Rows[$idx].Cells[$key].Value=[bool]$value;continue}
+        $sep=if($key -eq 'diameters'){'; '}else{'..'}
+        $book.Rows[$idx].Cells[$key].Value=(@($value | ForEach-Object {strP $_}) -join $sep)
+    }
+}
+function selectP($idx,$draft){
+    $admin.loading=$true
+    try{
+        $admin.index=$idx
+        $list.SelectedIndex=$idx
+        $admin.draft=$null -ne $draft
+        $locked=!$admin.draft -and $idx -lt 2
+        if(!$admin.draft){$draft=$payload.profiles[$idx].doc}
+        $admin.doc=$draft
+        $nameP.Text=$draft.name
+        $revP.Text=$draft.revision
+        $dateP.Text=$draft.date
+        $srcP.Text=$draft.source
+        if($locked){
+            $nameP.Text=$payload.profiles[$idx].name
+            $srcP.Text=$draft.source.document
+        }
+        foreach($ctrl in $nameP,$revP,$dateP,$srcP,$book,$limits){$ctrl.ReadOnly=$locked}
+        $deleteP.Enabled=!$locked -and !$admin.draft
+        $useP.Enabled=!$admin.draft -and ($idx -ne 0 -or $null -ne $draft)
+        $copyP.Enabled=$exportP.Enabled=!$admin.draft -and $null -ne $draft
+        $addP.Enabled=$saveP.Enabled=!$locked
+        $book.Rows.Clear()
+        if(!$locked){foreach($rule in $draft.rules){addPRow $rule}}
+        $base=if($locked){$draft}else{$draft.base}
+        $limits.Rows.Clear()
+        $pages.SelectedIndex=0
+        if($base){
+            if(!$pages.TabPages.Contains($baseP)){$pages.TabPages.Add($baseP)}
+            $paramText='Diametre fa\u021b\u0103','Diametre cant','Ad\u00e2ncime minim\u0103 oarb\u0103','Maxim cant','Diametru mic','Ad\u00e2ncime maxim\u0103 la diametru mic','Maxim fa\u021b\u0103 la 16','Maxim fa\u021b\u0103 la 18','Diametru cup\u0103','Ad\u00e2ncime cup\u0103 la grosimea de referin\u021b\u0103','Ad\u00e2ncime cup\u0103 de la prag','Prag cup\u0103 (inclusiv)','Grosime de referin\u021b\u0103 cup\u0103','Interval standard','Numai str\u0103pungere','PFL interzis','Panou minim 1','Panou minim 2','Panou maxim','Prag retezare','Semifabricat'
+            foreach($key in 'face','edge','blindMin','edgeMax','smallDiameter','smallMax','maxFace.16','maxFace.18','cupDiameter','cup16','cup18','cupFrom','cupAt','standard','throughOnly','noFiber','minPanel.0','minPanel.1','maxPanel','trimBelow','trimBlank'){
+                $bits=$key.Split('.')
+                $val=$base.($bits[0])
+                if($bits[0] -eq 'maxFace'){$val=$val.($bits[1])}
+                if($bits[0] -eq 'minPanel'){$val=$val[[int]$bits[1]]}
+                $li=$limits.Rows.Add($paramText[$limits.Rows.Count],(@($val|ForEach-Object {strP $_}) -join '; '))
+                $limits.Rows[$li].Tag=$key
+            }
+            if($locked){$pages.SelectedTab=$baseP}
+        }else{$pages.TabPages.Remove($baseP)}
+        $removeP.Enabled=!$locked -and $book.Rows.Count -gt 0
+        $admin.dirty=$admin.draft
+        $statusP.Text=if($payload.technology.warning){$payload.technology.warning}elseif($locked){'Profil protejat. Pentru modific\u0103ri, duplica\u021bi profilul.'}elseif($admin.draft){'Profil \u00een lucru. Salva\u021bi pentru activare.'}else{$payload.technology.file}
+    } finally {$admin.loading=$false}
+}
+function numberP($v){
+    $s=([string]$v).Trim().Replace(',','.')
+    if(!$s){return $null}
+    if($s -notmatch '^[0-9]+(?:[.][0-9]+)?$'){throw ('Num\u0103r invalid: '+$s)}
+    return [double]::Parse($s,[Globalization.CultureInfo]::InvariantCulture)
+}
+function makeP {
+    if(!$book.EndEdit() -or !$limits.EndEdit()){throw 'Corecta\u021bi celula activ\u0103 \u00eenainte de salvare.'}
+    $doc=ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $admin.doc -Compress -Depth 20)
+    $doc.name=$nameP.Text
+    $doc.revision=$revP.Text
+    $doc.date=$dateP.Text
+    $doc.source=$srcP.Text
+    $items=@()
+    foreach($lineP in $book.Rows){
+        $rowP=@{}
+        foreach($key in $names){
+            $v=([string]$lineP.Cells[$key].Value).Trim()
+            if($key -eq 'exception'){$rowP[$key]=[bool]$lineP.Cells[$key].Value}
+            elseif($key -in 'type','material','note','decision'){$rowP[$key]=$v}
+            elseif($key -eq 'diameters'){
+                $rowP[$key]=@()
+                if($v){foreach($n in $v.Split(';')){$rowP[$key]+=(numberP $n)}}
+            }elseif($key -in 'thickness','longSide','shortSide','diameter'){
+                $rowP[$key]=$null
+                if($v){
+                    $pair=$v -split '[.][.]'
+                    if($pair.Count -eq 1){$pair=@($v,$v)}
+                    if($pair.Count -ne 2){throw 'Interval invalid'}
+                    $rowP[$key]=@((numberP $pair[0]),(numberP $pair[1]))
+                }
+            }else{$rowP[$key]=numberP $v}
+        }
+        $items+=$rowP
+    }
+    $doc.rules=$items
+    if($doc.base){
+        foreach($lineP in $limits.Rows){
+            $bits=$lineP.Tag.Split('.')
+            $vals=@(foreach($n in $lineP.Cells[1].Value.Split(';')){numberP $n})
+            if(!$vals.Count){throw 'Limit\u0103 mo\u0219tenit\u0103 lips\u0103.'}
+            $key=$bits[0]
+            if($key -eq 'minPanel'){$doc.base.minPanel[[int]$bits[1]]=$vals}
+            elseif($key -eq 'maxFace'){if($vals.Count -ne 1){throw $key};$doc.base.maxFace.($bits[1])=$vals[0]}
+            elseif($key -in 'face','edge','standard','maxPanel'){$doc.base.$key=$vals}
+            else{if($vals.Count -ne 1){throw $key};$doc.base.$key=$vals[0]}
+        }
+    }
+    return $doc
+}
+function populateP {
+    $admin.loading=$true
+    try{
+        $list.Items.Clear()
+        foreach($p in $payload.profiles){[void]$list.Items.Add($p.name)}
+    }finally{$admin.loading=$false}
+}
+function postP($cmd){
+    if($admin.busy){return}
+    $cmd.index=if($cmd.create){$payload.profiles.Count}else{[Math]::Max(0,[int]$admin.index)}
+    $cmd.version=$payload.technology.version
+    $jsonP=ConvertTo-Json -InputObject $cmd -Depth 20 -Compress
+    [IO.File]::WriteAllText($inP+'.part',$jsonP,$utf)
+    [IO.File]::Move($inP+'.part',$inP)
+    $admin.busy=$true
+    $admin.start=[datetime]::UtcNow
+    $tabs.Enabled=$false
+    $timerP.Start()
+}
+$inP=[IO.Path]::Combine($job,'profile.req')
+$outP=[IO.Path]::Combine($job,'profile.json')
+$timerP=[Windows.Forms.Timer]::new()
+$timerP.Interval=100
+$timerP.add_Tick({
+    if([IO.File]::Exists($inP) -or ![IO.File]::Exists($outP)){
+        if(([datetime]::UtcNow-$admin.start).TotalSeconds -gt 40){throw 'Comunicare profiluri \u00eentrerupt\u0103. Redeschide\u021bi editorul.'}
+        return
+    }
+    $timerP.Stop()
+    $resP=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($outP,$utf))
+    [IO.File]::Delete($outP)
+    $tabs.Enabled=$true
+    $admin.busy=$false
+    if($resP.error){noteP $resP.error;return}
+    if($resP.draft){selectP -1 $resP.draft;return}
+    if($resP.message){$statusP.Text=$resP.message;return}
+    $payload.technology=$resP.meta
+    $payload.profiles=$resP.meta.profiles
+    foreach($record in $resP.records){$byKey[$record.key].profiles=$record.profiles}
+    populateP
+    selectP $resP.selected $null
+    $state.rebuilding=$true
+    try{
+        $choice.Items.Clear()
+        foreach($p in $payload.profiles){[void]$choice.Items.Add($p.name)}
+        $choice.SelectedIndex=$resP.selected
+        $state.profile=-1
+    }finally{$state.rebuilding=$false}
+    refreshView
+})
+$tabs.add_Selecting({
+    param($s,$e)
+    if($admin.busy){$e.Cancel=$true;return}
+    if($e.TabPage -eq $settings){finishInput;if(!$admin.dirty){selectP $choice.SelectedIndex $null}}
+    elseif($admin.dirty){if(!(discardP)){$e.Cancel=$true;return};selectP $choice.SelectedIndex $null}
+})
+$tabs.add_SelectedIndexChanged({if($tabs.SelectedIndex -eq 1){$form.CancelButton=$null}else{$form.CancelButton=$cancel}})
+$form.add_FormClosing({param($s,$e)
+    if($e.CloseReason -eq 'UserClosing' -and ($admin.busy -or !(discardP))){$e.Cancel=$true}
+})
+$list.add_SelectedIndexChanged({
+    if($admin.loading){return}
+    if(discardP){selectP $list.SelectedIndex $null}
+    else{$admin.loading=$true;$list.SelectedIndex=$admin.index;$admin.loading=$false}
+})
+foreach($ctrl in $nameP,$srcP,$dateP,$revP){$ctrl.add_TextChanged({touchP})}
+$book.add_CellValueChanged({touchP})
+$limits.add_CellValueChanged({touchP})
+$book.add_CurrentCellDirtyStateChanged({if($book.IsCurrentCellDirty){touchP}})
+$limits.add_CurrentCellDirtyStateChanged({if($limits.IsCurrentCellDirty){touchP}})
+function draftP($base,$label,$source,$items){
+    selectP -1 ([pscustomobject]@{schema=2;name=$label;revision='1';date=(Get-Date -Format yyyy-MM-dd);source=$source;base=$base;rules=$items})
+}
+$newP.add_Click({if(discardP){draftP $null '' '' @();$nameP.Focus()}})
+$copyP.add_Click({
+    if(!(discardP)){return}
+    $clone=ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $payload.profiles[$admin.index].doc -Compress -Depth 20)
+    if(!$admin.index){draftP $clone 'Copie NUMINA' $clone.source.document @()}
+    else{draftP $clone.base ('Copie '+$clone.name) $clone.source $clone.rules}
+})
+$resetP.add_Click({if(discardP){selectP ([Math]::Max(0,[int]$admin.index)) $null}})
+$addP.add_Click({
+    $pages.SelectedIndex=0
+    addPRow @{type=$payload.technology.types[0];material='*';decision='Verificare';exception=$false}
+    $book.CurrentCell=$book.Rows[$book.Rows.Count-1].Cells[0]
+    $removeP.Enabled=$true
+    touchP
+})
+$removeP.add_Click({
+    if($book.CurrentCell -and (yesP 'Elimina\u021bi regula selectat\u0103 din profil?')){
+        $book.Rows.RemoveAt($book.CurrentCell.RowIndex)
+        $removeP.Enabled=$book.Rows.Count -gt 0
+        touchP
+    }
+})
+$saveP.add_Click({
+    try{
+        $candidate=makeP
+        if(!$admin.draft -and !(yesP '\u00cenlocui\u021bi versiunea salvat\u0103 \u0219i activa\u021bi noua revizie?')){return}
+        postP @{action='save';create=$admin.draft;doc=$candidate}
+    }catch{noteP $_.Exception.Message}
+})
+$useP.add_Click({
+    if(!(discardP)){return}
+    selectP $admin.index $null
+    $choice.SelectedIndex=$admin.index
+    $tabs.SelectedIndex=0
+})
+$deleteP.add_Click({if(yesP ('\u0218terge\u021bi profilul '+$list.Text+' inclusiv modific\u0103rile nesalvate?')){postP @{action='delete'}}})
+$restoreP.add_Click({if((discardP) -and (yesP 'Restabili\u021bi profilul original NUMINA pentru acest utilizator?')){postP @{action='restore'}}})
+function transferP($action){
+    if(!(discardP)){return}
+    $fileBox=if($action -eq 'import'){[Windows.Forms.OpenFileDialog]::new()}else{[Windows.Forms.SaveFileDialog]::new()}
+    try{
+        $fileBox.Filter='Profil JSON|*.json'
+        $fileBox.RestoreDirectory=$true
+        if($fileBox.ShowDialog($form) -eq 'OK'){postP @{action=$action;path=$fileBox.FileName}}
+    }finally{$fileBox.Dispose()}
+}
+$importP.add_Click({transferP 'import'})
+$exportP.add_Click({transferP 'export'})
+populateP
+selectP $choice.SelectedIndex $null
+
 try {
     refreshView
+    if($payload.technology.warning -or !$payload.rows.Count){$tabs.SelectedIndex=1}
     $phase='afi\u0219area ferestrei'
     [IO.File]::WriteAllText($signal,$phase,$utf)
     $choiceResult=$form.ShowDialog()
@@ -1282,6 +1927,7 @@ try {
         $reply=@{kind='apply';data=$state.result}
     }
 } finally {
+    $timerP.Dispose()
     $checks.Dispose()
     $watch.Dispose()
     $timer.Dispose()
@@ -1318,12 +1964,14 @@ if([IO.Directory]::Exists($job)){
         ].join('\n');
     }
     // Preview only cached, plain operation data. Never modify a source or a draft here.
-    function suggestion(row, updates) {
+    function suggestion(row, updates,profile) {
+        profile=profile || profiles[0];
+        if(profile===unregulated || profile===unrestricted) return '';
         if (row.previewLocked) return '';
         var value='';
         for (var i=0;i<row.ops.length;i++) {
             var op=row.ops[i], src=op.source, edit=updates && updates.get(src.id);
-            var result=op.numina || validateNumina(op);
+            var result=evaluateOperation(op,profile);
             if (src.operations.length!==1 || !Number.isFinite(op.offset) || op.offset<0 ||
                 !near(op.nominal-op.offset,op.real) || !positive(result.nominalFix) ||
                 (edit && (edit.remove || edit.diameter!==null)) ||
@@ -1334,13 +1982,14 @@ if([IO.Directory]::Exists($job)){
         }
         return value;
     }
-    function preview(row,updates) {
+    function preview(row,updates,profile) {
+        profile=profile || profiles[0];
         function uncertain(reason) {
-            return {status:REVIEW,limit:row.op.numina.limit,advice:reason,rank:1,fix:''};
+            return {status:REVIEW,limit:evaluateOperation(row.op,profile).limit,advice:reason,rank:1,fix:''};
         }
         var result=null, changed=false;
         for (var i=0;i<row.ops.length;i++) {
-            var op=row.ops[i], src=op.source, edit=updates.get(src.id), v=op.numina;
+            var op=row.ops[i], src=op.source, edit=updates.get(src.id), v=evaluateOperation(op,profile);
             if (edit) {
                 if (edit.invalid) return uncertain('Verific\u0103 valorile introduse.');
                 if (edit.remove) {
@@ -1364,7 +2013,7 @@ if([IO.Directory]::Exists($job)){
                     if (dia>src.diameter && op.side==='cant') return uncertain('Verificati iesirea pe fata si conturul.');
                     var proposed=Object.assign({},op,{source:{diameter:dia,depth:dep},diameter:dia,
                         nominal:dep,real:real,cup:cupRole(op.name,dia)});
-                    v=validateNumina(proposed);
+                    v=profile.validate(proposed,profile);
                 }
                 changed=true;
             }
@@ -1375,9 +2024,11 @@ if([IO.Directory]::Exists($job)){
         if (!changed) return null;
         return {status:result.status,limit:result.limit.replace(/\//g,'/ '),advice:result.advice || '\u2014',
             rank:result.status===FAIL?0:result.status===REVIEW?1:result.status===OK?2:3,
-            fix:suggestion(row,updates)};
+            fix:suggestion(row,updates,profile)};
     }
     function previewBatch(rows,edits) {
+        var profile=profiles[edits.length && edits[0].profile!=null ? edits[0].profile : 0];
+        if (!profile || !edits.every(function(e){return e.profile===edits[0].profile;})) throw Error('Profil inconsistent.');
         var updates=new Map(), affected=[];
         edits.forEach(function(e) {
             var row=rows.get(e.key);
@@ -1402,7 +2053,7 @@ if([IO.Directory]::Exists($job)){
                     depth:change.depth===null && prev?prev.depth:change.depth});
             });
         });
-        return affected.map(function(row){return {key:row.key,view:preview(row,updates)};});
+        return affected.map(function(row){return {key:row.key,view:preview(row,updates,profile)};});
     }
     function gridData(data) {
         var owners=new Map();
@@ -1416,18 +2067,13 @@ if([IO.Directory]::Exists($job)){
         var kinds=[THROUGH,FACE,EDGE,UNKNOWN];
         function finite(n){return Number.isFinite(n)?n:Number.MAX_VALUE;}
         var rows=data.rows.map(function (row,order) {
-            var op=row.op, views=profiles.map(function(p) {
-                var v=present(row,p);
-                return {limit:v.cols[3].replace(/\//g,'/ '),status:v.status,advice:v.cols[5],
-                    bad:v.status===FAIL,review:v.status===REVIEW,pass:v.status===OK,
-                    rank:v.status===FAIL?0:v.status===REVIEW?1:v.status===OK?2:3};
-            });
+            var op=row.op, views=profiles.map(function(p){return profileView(row,p);});
             var lines=title(row).split('\n'), name=lines[0].replace(/\s+/g,' ');
             if (name.length>45) name=name.slice(0,34).trim()+'\u2026'+name.slice(-10);
             return {key:row.key,group:kinds.indexOf(op.type),count:row.ops.length,heading:false,
                 order:order,sortName:op.name.trim().replace(/\s+/g,' '),
                 dia:finite(op.source.diameter),dep:finite(op.source.depth),
-                fix:suggestion(row),links:Array.from(new Set(Array.from(row.sources.values()).reduce(function(keys,src){
+                fix:views[0].fix,links:Array.from(new Set(Array.from(row.sources.values()).reduce(function(keys,src){
                     return src.operations.length>1 ? keys.concat(owners.get(src.id)) : keys;
                 },[]))).filter(function(k){return k!==row.key;}),
                 profiles:views,locked:row.previewLocked,
@@ -1435,8 +2081,8 @@ if([IO.Directory]::Exists($job)){
                     row.ops.length+' \u00b7 Detalii',row.draft.remove,row.draft.diameter,row.draft.depth]};
         });
         rows.sort(function(a,b){return a.group-b.group || a.order-b.order;});
-        return {revision:NUMINA.revision,scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,filter:0,sort:-1,descending:false,
-            profiles:profiles.map(function(p){return {name:p.name,rules:p.rules};}),
+        return {technology:catalog.metadata(),revision:profiles[0].revision || "?",scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,filter:0,sort:-1,descending:false,
+            profiles:catalog.metadata().profiles,
             headers:['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
                      'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'],rows:rows};
     }
@@ -1448,7 +2094,15 @@ if([IO.Directory]::Exists($job)){
         var exe=path.join(process.env.SystemRoot || process.env.WINDIR || '','System32','WindowsPowerShell','v1.0','powershell.exe');
         if (process.platform!=='win32' || !/^[a-z]:[\\/]/i.test(exe) || !fs.existsSync(exe))
             throw Error('Windows PowerShell 5.1 cu Windows Forms indisponibil. Verificati SystemRoot si politica aplicatiilor.');
-        if (gridProgram.length+exe.length>32600) throw Error('Comanda Windows depaseste limita gazdei.');
+        // The entire STA form remains embedded in this command. Deflate the
+        // trusted form source in memory; no helper executable or script file.
+        var program=gridProgram;
+        if (program.length+exe.length>31900){
+            var packed=require('zlib').deflateRawSync(Bytes.from(program,'utf8')).toString('base64');
+            program="$z=[IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"+packed+"')),[IO.Compression.CompressionMode]::Decompress);"+
+                "try{$reader=[IO.StreamReader]::new($z,[Text.Encoding]::UTF8);. ([ScriptBlock]::Create($reader.ReadToEnd()))}finally{$z.Dispose()}";
+        }
+        if(program.length+exe.length>32000) throw Error('Interfa\u021ba dep\u0103\u0219e\u0219te limita Windows.');
         var base=process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Temp') : require('os').tmpdir();
 
         try {fs.accessSync(base,fs.constants.W_OK);}
@@ -1461,9 +2115,10 @@ if([IO.Directory]::Exists($job)){
         var inputPart=request+'.part', outputPart=readyInfo+'.part';
         var check=path.join(dir,'check.req'), checked=path.join(dir,'check.json');
         var child=null, timer=null, closed=false, exited=false, fault=null;
+        var adminIn=path.join(dir,'profile.req'), adminOut=path.join(dir,'profile.json');
         var started=Date.now(), heartbeat=0, ready=false, stage='lansare PowerShell', published=0;
         function clean() {
-            [input,phase,answer,part,request,readyInfo,inputPart,outputPart,check,checked,check+'.part',checked+'.part'].forEach(function(f) {
+            [adminIn,adminOut,adminIn+'.part',adminOut+'.part',input,phase,answer,part,request,readyInfo,inputPart,outputPart,check,checked,check+'.part',checked+'.part'].forEach(function(f) {
                 try {fs.unlinkSync(f);} catch (_) {}
             });
             try {fs.rmdirSync(dir);} catch (_) {}
@@ -1493,6 +2148,16 @@ if([IO.Directory]::Exists($job)){
                 if (!ready && fs.existsSync(phase)) {
                     stage=fs.readFileSync(phase,'utf8').replace(/^\uFEFF/,'').trim() || stage;
                     if (stage==='shown') ready=true;
+                }
+                if(ready && !exited && fs.existsSync(adminIn) && !fs.existsSync(adminOut) && !fs.existsSync(answer)){
+                    var outcome;
+                    try {
+                        var cmd=strictJson(fs.readFileSync(adminIn,'utf8'),524288);
+                        outcome=adminMessage(cmd,payload,lookup);
+                    } catch(err){outcome={error:String(err.message || err).slice(0,540)};}
+                    fs.writeFileSync(adminOut+'.part',JSON.stringify(outcome),{flag:'wx',encoding:'utf8'});
+                    fs.renameSync(adminOut+'.part',adminOut);
+                    fs.unlinkSync(adminIn);
                 }
                 if (ready && !exited && fs.existsSync(check) && !fs.existsSync(checked) && !fs.existsSync(answer)) {
                     var batch=JSON.parse(fs.readFileSync(check,'utf8').replace(/^\uFEFF/,''));
@@ -1544,7 +2209,7 @@ if([IO.Directory]::Exists($job)){
         try {
             fs.writeFileSync(input,JSON.stringify(payload),{encoding:'utf8',flag:'wx'});
             var env=Object.assign({},process.env,{PAIC_EG_SESSION:dir,PAIC_EG_HOST:String(process.pid)});
-            child=cp.spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',gridProgram],
+            child=cp.spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',program],
                 {cwd:path.dirname(exe),env:env,windowsHide:true,stdio:'ignore'});
             child.on('error',function(e){fault=Error('Pornire PowerShell: '+(e.code || e.message));});
             child.once('exit',function(){exited=true;});
@@ -1556,7 +2221,7 @@ if([IO.Directory]::Exists($job)){
         return release;
     }
     function reviewReply(data,payload,reply) {
-        if (!reply || !Array.isArray(reply.edits) || reply.edits.length>data.rows.length || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean' ||
+        if (!reply || !Array.isArray(reply.edits) || reply.edits.length>data.rows.length || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || profiles[reply.profile]===unregulated || typeof reply.filtered!=='boolean' ||
             !Number.isSafeInteger(reply.filter) || reply.filter<0 || reply.filter>4 ||
             [-1,0,1,2,4,6].indexOf(reply.sort)<0 || typeof reply.descending!=='boolean') {
             throw Error('R\u0103spuns incomplet al editorului.');
@@ -1628,8 +2293,10 @@ if([IO.Directory]::Exists($job)){
         }
         function start() {
             var model=Model, count=model.Count, selected=model.SelectionCount, filename=Action.ModelFilename;
-            var data=inventory();
-            if (!data.rows.length) {
+            var data;
+            try {data=inventory();}
+            catch(problem){if(!profileIssue) throw problem; data={rows:[],byKey:new Map()};profileIssue+=' / '+problem.message;}
+            if (!data.rows.length && !profileIssue) {
                 alert('Nu s-au g\u0103sit g\u0103uri \u00een panourile vizibile din domeniul ales.');
                 finish(false);
                 return;
