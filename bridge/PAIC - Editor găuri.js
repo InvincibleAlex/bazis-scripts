@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.8 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.9 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -138,8 +138,20 @@
         }
         return doc;
     }
+    function readableField(k){
+        var names={thickness:'Grosime panou',longSide:'Latura lung\u0103',shortSide:'Latura scurt\u0103',diameter:'Diametru vizat',
+            minDepth:'Ad\u00e2ncime minim\u0103',maxDepth:'Ad\u00e2ncime maxim\u0103',exactDepth:'Ad\u00e2ncime exact\u0103',
+            blindMin:'Ad\u00e2ncime minim\u0103 oarb\u0103',edgeMax:'Ad\u00e2ncime maxim\u0103 cant',smallDiameter:'Diametru mic',smallMax:'Ad\u00e2ncime pentru diametru mic',
+            cupDiameter:'Diametru cup\u0103',cup16:'Ad\u00e2ncime de referin\u021b\u0103 cup\u0103',cup18:'Ad\u00e2ncime cup\u0103 de la prag',cupFrom:'Prag cup\u0103',
+            cupAt:'Grosime de referin\u021b\u0103 cup\u0103',throughOnly:'Grosime numai pentru str\u0103pungere',noFiber:'Grosime PFL interzis\u0103',
+            trimBelow:'Prag de retezare',trimBlank:'Dimensiune semifabricat',face:'Diametre fa\u021b\u0103',edge:'Diametre cant',
+            standard:'Grosimi standard',maxPanel:'Dimensiuni maxime panou',minPanel:'Dimensiuni minime panou',maxFace:'Ad\u00e2ncimi pe fa\u021b\u0103'};
+        return names[k] || 'Configurare profil';
+    }
     function validateProfile(p) {
-        function check(ok,k){if(!ok) throw Error('Profil NUMINA invalid sau incomplet: '+k);}
+        function check(ok,k){
+            if(!ok) throw Error(readableField(String(k).split('.')[0])+': verifica\u021bi valorile pozitive, ordinea intervalelor \u0219i grosimea suportului.');
+        }
         function fields(o,keys){
             check(o && typeof o==='object' && !Array.isArray(o) &&
                 Object.keys(o).length===keys.split(' ').length && keys.split(' ').every(function(k){
@@ -172,7 +184,7 @@
                 return Object.prototype.hasOwnProperty.call(p.maxFace,key);
             }),'maxFace');
         'blindMin edgeMax smallDiameter smallMax cupDiameter cup16 cup18 cupFrom cupAt throughOnly noFiber trimBelow trimBlank'.split(' ').forEach(function(k){
-            check(dimension(p[k]),k);
+            check(dimension(p[k]),readableField(k));
         });
         check(p.face.indexOf(p.cupDiameter)>=0 && !p.face.some(function(v){return Math.abs(v-p.smallDiameter)<=2*EPS;}) &&
             p.blindMin<=p.smallMax && p.blindMin<=p.edgeMax && p.cupAt+2*EPS<p.cupFrom &&
@@ -200,7 +212,7 @@
             'Cant orb: '+p.edge.map(mm).join('; ')+', max. '+mm(p.edgeMax)+'. Minim orb: '+mm(p.blindMin)+'.',
             'PAL/MDF: '+thicknesses.map(function(k){return mm(k)+' mm, max. '+mm(p.maxFace[k]);}).join('; ')+'.',
             'Cupa \u00d8'+p.cupDiameter+': '+mm(p.cup16)+' la '+p.cupAt+', '+mm(p.cup18)+' de la '+p.cupFrom+'.',
-            'Standard '+p.standard.join('-')+' mm. La '+p.throughOnly+' doar strapungeri pe fata. PFL '+p.noFiber+' interzis.',
+            'Standard '+p.standard.join('-')+' mm. Panou de '+mm(p.throughOnly)+' mm \u2014 doar g\u0103urire str\u0103puns\u0103 pe fa\u021b\u0103. G\u0103urire interzis\u0103 \u00een PFL de '+mm(p.noFiber)+' mm.',
             'Panou: '+p.minPanel.map(function(v){return v.join(' x ');}).join(' sau ')+' pana la '+p.maxPanel.join(' x ')+'.',
             'Se verific\u0103 ad\u00e2ncimea efectiv\u0103. Edita\u021bi valoarea nominal\u0103. \u00abConform\u00bb prive\u0219te numai dimensiunile verificate.',
             'Control tehnologic separat: '+Object.keys(p.source.sections).filter(function(k){return k!=='1';}).map(function(k){return k+'. '+p.source.sections[k];}).join('; '),
@@ -252,7 +264,8 @@
     var numericFields=matchFields.concat(['minDepth','maxDepth','exactDepth']);
     var ruleKeys=['type','material','decision','exception','diameters','note'].concat(numericFields);
     function checkRule(r){
-        attributes(r,ruleKeys);
+        attributes(r,Object.prototype.hasOwnProperty.call(r,'hinge')?ruleKeys.concat(['hinge']):ruleKeys);
+        if(r.hinge!==undefined)ensure(typeof r.hinge==='boolean' && (!r.hinge || r.type===holeTypes[0]),'Balamale: selecta\u021bi o g\u0103urire oarb\u0103 pe fa\u021b\u0103.');
         ensure(holeTypes.indexOf(r.type)>=0 && policies.indexOf(r.decision)>=0 && typeof r.exception==='boolean','Tip, decizie sau excep\u021bie invalid\u0103.');
         ensure(typeof r.material==='string' && typeof r.note==='string','Material sau not\u0103 invalid\u0103.');
         r.material=cleanLabel(r.material.trim() || '*',120,'material');
@@ -261,10 +274,10 @@
         function size(x){return positive(x) && x>EPS && Number.isSafeInteger(Math.round(x*1e5)) && Number(x.toFixed(5))===x;}
         matchFields.forEach(function(k){
             var v=r[k];
-            ensure(v===null || (Array.isArray(v) && v.length===2 && v.every(size) && v[0]<=v[1]),'Interval invalid: '+k);
+            ensure(v===null || (Array.isArray(v) && v.length===2 && v.every(size) && v[0]<=v[1]),readableField(k)+': indica\u021bi un interval pozitiv, de la minim la maxim.');
         });
         ensure(!(r.longSide && r.shortSide && r.longSide[1]<r.shortSide[0]),'Lungime mai mic\u0103 dec\u00e2t l\u0103\u021bimea.');
-        ['minDepth','maxDepth','exactDepth'].forEach(function(k){ensure(r[k]===null || size(r[k]),'Ad\u00e2ncime invalid\u0103: '+k);});
+        ['minDepth','maxDepth','exactDepth'].forEach(function(k){ensure(r[k]===null || size(r[k]),readableField(k)+': indica\u021bi o valoare pozitiv\u0103 \u00een mm.');});
         ensure(Array.isArray(r.diameters) && r.diameters.length<=64 && r.diameters.every(size),'Diametre invalide.');
         r.diameters.sort(function(a,b){return a-b;});
         r.diameters.forEach(function(v,i){
@@ -313,7 +326,7 @@
     }
     function ruleText(r){
         function range(a){return a.map(mm).join('\u2026');}
-        return [r.exception?'Excep\u021bie':'',r.type,r.material,r.thickness?'t '+range(r.thickness):'',
+        return [r.exception?'Excep\u021bie':'',r.type,r.hinge?'cup\u0103 balama':'',r.material,r.thickness?'t '+range(r.thickness):'',
             r.longSide?'L '+range(r.longSide):'',r.shortSide?'l '+range(r.shortSide):'',
             r.diameter?'pentru \u00d8 '+range(r.diameter):'',r.decision,r.diameters.length?'\u00d8 '+r.diameters.map(mm).join('; '):'',
             r.minDepth?'min. '+mm(r.minDepth):'',r.maxDepth?'max. '+mm(r.maxDepth):'',
@@ -336,6 +349,12 @@
             for(var i=0;i<index.length;i++){
                 var r=index[i], unsure=false;
                 if(r.type!==holeTypes[kind]) continue;
+                if(r.hinge){
+                    // The factory cup diameter must not constrain an independent factory.
+                    var role=cupRole(op.name,d,{cupDiameter:d});
+                    if(role===false)continue;
+                    if(role!==true)unsure=true;
+                }
                 if(r.material!=='*'){
                     var mat=labelKey(r.material), support=labelKey(panel.mat);
                     if(!support) unsure=true;
@@ -671,14 +690,14 @@
         }
         return index.has(old) ? index.get(old) : -1;
     }
-    function recurse(obj, inherited, visible, context) {
+    function recurse(obj, inherited, visible, context,trail) {
         if (!obj) throw Error('Obiect nativ lipsa.');
         var selected=inherited || obj.Selected===true;
         if (obj.Selected===true) context.anySelected=true;
         if (obj.UID!=null) {
             var id=String(obj.UID);
             if (!id.trim() || context.members.has(id)) throw Error('UID duplicat in model: '+id);
-            context.members.set(id,{object:obj,selected:selected,visible:visible && obj.Visible!==false});
+            context.members.set(id,{object:obj,trail:trail,selected:selected,visible:visible && obj.Visible!==false});
         }
         visible=visible && obj.Visible!==false;
         if (selected && obj.UID==null) throw Error('Selectie fara identificator nativ.');
@@ -693,7 +712,7 @@
         if (obj.List) {
             var children=obj.Objects || obj;
             if (!Number.isSafeInteger(obj.Count) || obj.Count<0) throw Error('List\u0103 de componente incomplet\u0103.');
-            for (var i=0;i<obj.Count;i++) recurse(children[i],selected,visible,context);
+            for (var i=0;i<obj.Count;i++) recurse(children[i],selected,visible,context,trail.concat(i));
         }
     }
 
@@ -719,7 +738,7 @@
                 context.sources.set(id,source);
             }
             source.receivers.push([panel.uid,entry.selected,entry.visible,panel.t,panel.w,panel.h,
-                panel.mat,panel.lo,panel.hi,panel.bent,panel.cuts,panel.doubled]);
+                panel.mat,panel.lo,panel.hi,panel.bent,panel.cuts,panel.doubled,pose(p),pose(fast),xyz(get(old,"Position")),xyz(get(old,"Direction"))]);
             if (!editable) {
                 source.ambiguous=true;
                 if (old) context.definitions.set(old,null);
@@ -789,9 +808,9 @@
             sources:new Map(),indices:new Map(),drilling:NewHoleDrilling()};
         var roots=Model.Objects || Model;
         if (!Number.isSafeInteger(Model.Count) || Model.Count<0) throw Error('Structura modelului este incomplet\u0103.');
-        for (var i=0;i<Model.Count;i++) recurse(roots[i],false,true,context);
+        for (var i=0;i<Model.Count;i++) recurse(roots[i],false,true,context,[i]);
         if (context.selection && !context.anySelected) throw Error('Selectie activa neidentificata. Nu se extinde la model.');
-        if (!context.panels.length) return {rows:[],selection:context.selection};
+        if (!context.panels.length) return {rows:[],selection:context.selection,members:context.members,byKey:new Map(),drafts:new Map()};
         context.members.forEach(function(entry){
             var obj=entry.object, holes=get(obj,'Holes');
             if (!holes || !Number.isSafeInteger(holes.Count)) return;
@@ -907,15 +926,12 @@
             if (!b || b.object!==a.object || b.selected!==a.selected || b.visible!==a.visible) stale();
         });
         current.rows.forEach(function(r){r.sources.forEach(function(src){live.set(src.id,src);});});
-        function witness(s){
-            return JSON.stringify([s.mode,s.diameter,s.depth,s.receivers,s.operations.map(function(o){
-                return [o.panel,o.index,o.mode,o.side,o.real,o.diameter,o.offset,o.entryShift,o.issue,o.name,o.entry,o.origin];
-            })]);
-        }
         edits.forEach(function(edit){
             var src=edit.source, next=live.get(src.id);
             if (!next || next.old!==src.old || next.fast!==src.fast || next.outside || next.special ||
-                next.ambiguous || witness(next)!==witness(src)) stale();
+                next.ambiguous || JSON.stringify(witness(next))!==JSON.stringify(witness(src))) stale();
+            // Always transact with the just-resolved native handles.
+            edit.source=next;
         });
     }
     function accepted(actual,expected) {
@@ -1014,9 +1030,10 @@ try {
     [IO.File]::WriteAllText($signal,$phase,$utf)
 $form=[Windows.Forms.Form]::new()
 $form.Text='PAIC \u2013 Editor g\u0103uri'
-$form.Text+='  01.8'
+$form.Text+='  01.9'
 $form.StartPosition='Manual'
 $form.ShowInTaskbar=$true
+$form.MinimizeBox=$true
 $form.Font=[Drawing.Font]::new('Segoe UI',9)
 $form.AutoScaleMode='None'
 $unit=$form.CreateGraphics()
@@ -1070,8 +1087,9 @@ $apply.Left=$bottom.ClientSize.Width-(px 224)
 $cancel.Left=$bottom.ClientSize.Width-(px 113)
 $apply.Anchor=$cancel.Anchor='Top,Right'
 $cancel.CausesValidation=$false
-$cancel.DialogResult='Cancel'
-$form.CancelButton=$cancel
+$cancel.DialogResult='None'
+$cancel.add_Click({$form.Close()})
+$form.CancelButton=$null
 $grid=[Windows.Forms.DataGridView]::new()
 $grid.Dock='Fill'
 $editor.Controls.Add($grid)
@@ -1159,7 +1177,7 @@ function isEdited($r) {
 }
 function updateSummary {
     $bad=$state.counts[0];$check=$state.counts[1]
-    $summary.Text='Estimare dimensional\u0103 / '+$payload.scope+'   \u00b7   '+$totalCount+' g\u0103uriri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$state.stats+'   \u00b7   '+$state.edits+' editate'
+    $summary.Text='Estimare dimensional\u0103 / '+$payload.scope+'   \u00b7   '+$state.total+' g\u0103uriri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$state.stats+'   \u00b7   '+$state.edits+' editate'
 }
 # Estimates travel over the existing local session. Only changed definitions
 # and their other receiving rows participate. Stale replies cannot win.
@@ -1200,7 +1218,7 @@ function queueEstimate($r,$dia,$dep) {
     $state.due=[DateTime]::UtcNow.AddMilliseconds(120)
 }
 $state.counts=@(0,0,0,0)
-$totalCount=($payload.rows | Measure-Object -Property count -Sum).Sum
+$state.total=($payload.rows | Measure-Object -Property count -Sum).Sum
 $byKey=@{}
 $pendingRows=@{}
 $state.due=[DateTime]::MinValue
@@ -1216,14 +1234,14 @@ $checks.add_Tick({
         if($cell.ColumnIndex -eq 8){$d=$grid.EditingControl.Text}else{$z=$grid.EditingControl.Text}
         queueEstimate $r $d $z
     }
-    if($state.waiting -and [IO.File]::Exists($checkOut)){
+    if(!$scene.busy -and !$scene.offline -and $state.waiting -and [IO.File]::Exists($checkOut)){
         $answers=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($checkOut,$utf))
         [IO.File]::Delete($checkOut)
         $state.waiting=$false
         $resized=@()
         foreach($a in $answers){
             $r=$byKey[$a.key]
-            if($r.rev -ne $a.rev){continue}
+            if(!$r -or $r.rev -ne $a.rev){continue}
             if($r.line.Index -ge 0){$resized+=$r.line.Index}
             $r.preview=$a.view
             showEstimate $r
@@ -1232,7 +1250,7 @@ $checks.add_Tick({
         updateSummary
         if($resized.Count){sizeRows $resized}
     }
-    if($state.waiting -or !$pendingRows.Count -or [DateTime]::UtcNow -lt $state.due -or [IO.File]::Exists($checkReq)){return}
+    if($scene.offline -or $scene.busy -or $state.waiting -or !$pendingRows.Count -or [DateTime]::UtcNow -lt $state.due -or [IO.File]::Exists($checkReq)){return}
     $batch=foreach($r in $pendingRows.Values){
         $d=$r.cells[8];$z=$r.cells[9]
         if($cell -and $cell.RowIndex -eq $r.line.Index -and $grid.EditingControl -is [Windows.Forms.TextBoxBase]){
@@ -1325,7 +1343,7 @@ $grid.add_CellContentClick({
     param($o,$e)
     if($e.ColumnIndex -ne 6 -or $e.RowIndex -lt 0){return}
     $r=$state.view[$e.RowIndex]
-    if($r.heading){return}
+    if($r.heading -or $scene.busy -or $scene.offline){return}
     finishInput
     $info=[Windows.Forms.Form]::new()
     try {
@@ -1340,6 +1358,12 @@ $grid.add_CellContentClick({
         $box.Font=$form.Font
         $box.Text='Se \u00eencarc\u0103 detaliile\u2026'
         $info.Controls.Add($box)
+        $actions=widget ([Windows.Forms.Panel]::new()) $info '' 0 0 640 45
+        $actions.Dock='Bottom'
+        $identify=widget ([Windows.Forms.Button]::new()) $actions 'Selecteaz\u0103 panourile \u00een BAZIS' 6 6 244 32
+        $identify.Enabled=!$scene.blocked -and !$scene.level
+        $identify.add_Click({sendScene 'highlight' $r.key $null;$info.Close()})
+        $box.BringToFront()
         $key=[string]$r.key
         $probe=[Windows.Forms.Timer]::new()
         $probe.Interval=90
@@ -1422,13 +1446,16 @@ foreach($name in $payload.groups){
     $groups+=,([Collections.Generic.List[object]]::new())
     $heads+=@{heading=$true;cells=@($name,'','','','','','','','','');line=$null}
 }
+function bindRows {
 foreach($r in $payload.rows){
     $groups[$r.group].Add($r)
-    $r | Add-Member -NotePropertyMembers @{preview=$null;rev=0;signature='False||';edited=[bool](isEdited $r);line=$null;viewProfile=-1;statusOrder=0}
+    $r | Add-Member -NotePropertyMembers @{preview=$null;rev=$scene.gen;signature='False||';edited=[bool](isEdited $r);line=$null;viewProfile=-1;statusOrder=0}
     $state.counts[0]+=$r.count
     $byKey[$r.key]=$r
     if($r.edited){$state.edits++}
 }
+}
+bindRows
 $colors=@([Drawing.Color]::MistyRose,[Drawing.Color]::LemonChiffon,[Drawing.Color]::Honeydew,[Drawing.Color]::WhiteSmoke)
 foreach($r in $payload.rows){if($r.edited){queueEstimate $r $r.cells[8] $r.cells[9]}}
 function orderGroups {
@@ -1533,7 +1560,7 @@ $grid.add_ColumnHeaderMouseClick({
     refreshView
 })
 $rules.add_Click({[void][Windows.Forms.MessageBox]::Show($form,($payload.profiles[$choice.SelectedIndex].rules -join ([Environment]::NewLine+[Environment]::NewLine)),'Reguli profil')})
-$choice.add_SelectedIndexChanged({if(!$state.rebuilding){refreshView}})
+$choice.add_SelectedIndexChanged({if(!$state.rebuilding){refreshView;showScene}})
 $filter.add_SelectedIndexChanged({refreshView})
 $grid.add_RowLeave({
     if($state.prune -and !$state.rebuilding){
@@ -1550,7 +1577,7 @@ $timer=[Windows.Forms.Timer]::new()
 $timer.Interval=160
 $timer.add_Tick({$timer.Stop();sizeRows})
 $grid.add_SizeChanged({if(!$state.rebuilding){$timer.Stop();$timer.Start()}})
-$apply.add_Click({
+function applyScene {
     if($choice.SelectedIndex -eq 0 -and !$payload.profiles[0].doc){$tabs.SelectedIndex=1;return}
     try {finishInput} catch {
         [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'Verific\u0103 valoarea')
@@ -1578,8 +1605,9 @@ $apply.add_Click({
         $edits.Add(@{key=$r.key;diameter=$d;depth=$z;remove=$remove})
     }
     $state.result=@{profile=$choice.SelectedIndex;filtered=($filter.SelectedIndex -ne 0);filter=$filter.SelectedIndex;sort=$state.sort;descending=$state.down;edits=$edits.ToArray()}
-    $form.DialogResult='OK'
-})
+    sendScene 'apply' '' $state.result
+}
+$apply.add_Click({applyScene})
 # Report readiness from the message pump, not just from process creation.
 $watch=[Windows.Forms.Timer]::new()
 $watch.Interval=1000
@@ -1653,50 +1681,325 @@ $book.AllowUserToDeleteRows=$false
 $book.RowHeadersWidth=px 32
 $book.ColumnHeadersHeight=px 44
 $book.AutoSizeColumnsMode='None'
-$book.EditMode='EditOnEnter'
-$names='type','material','thickness','longSide','shortSide','diameter','decision','exception','diameters','minDepth','maxDepth','exactDepth','note'
-$labels='G\u0103urire','Suport','Grosime','Lungime','L\u0103\u021bime','\u00d8 vizat','Decizie','Excep\u021bie','\u00d8 admise','Ad. min.','Ad. max.','Ad. fix\u0103','Observa\u021bii'
-$widths=145,95,78,80,74,72,100,72,108,66,66,68,192
-for($k=0;$k -lt $names.Count;$k++){
+$book.ReadOnly=$true
+$book.EditMode='EditProgrammatically'
+$book.MultiSelect=$false
+$book.SelectionMode='FullRowSelect'
+$book.AutoSizeRowsMode='AllCells'
+$book.DefaultCellStyle.WrapMode='True'
+$book.DefaultCellStyle.Padding=[Windows.Forms.Padding]::new((px 5))
+$book.AutoSizeColumnsMode='Fill'
+foreach($titleP in 'Categorie','Domeniu de aplicare','Regul\u0103 \u0219i condi\u021bii'){
     $col=[Windows.Forms.DataGridViewTextBoxColumn]::new()
-    if($k -eq 0 -or $k -eq 6){
-        $col=[Windows.Forms.DataGridViewComboBoxColumn]::new()
-        if(!$k){$col.Items.AddRange([object[]]$payload.technology.types)}
-        else{$col.Items.AddRange([object[]]$payload.technology.policies)}
-    }
-    if($k -eq 7){$col=[Windows.Forms.DataGridViewCheckBoxColumn]::new()}
-    $col.Name=$names[$k]
-    $col.HeaderText=$labels[$k]
-    $col.Width=px $widths[$k]
+    $col.HeaderText=$titleP
+    $col.ReadOnly=$true
     $col.SortMode='NotSortable'
+    $col.FillWeight=@(20,35,45)[$book.Columns.Count]
     [void]$book.Columns.Add($col)
 }
-$book.Columns[0].Frozen=$true
-$book.Columns[7].ToolTipText='Excep\u021biile au prioritate fa\u021b\u0103 de regulile generale. Evita\u021bi suprapunerile pe acela\u0219i nivel.'
-$book.Columns[5].ToolTipText='Interval de aplicare. \u00cen afara intervalului, regula nu se aplic\u0103.'
-$book.Columns[8].ToolTipText='Pentru Permis, lista complet\u0103 separat\u0103 cu ; . Pentru Interzis sau Verificare, l\u0103sa\u021bi liber.'
-$book.add_DataError({param($sender,$eventArgs);$eventArgs.ThrowException=$false;noteP $eventArgs.Exception.Message})
+$editP=widget ([Windows.Forms.Button]::new()) $head 'Modific\u0103 regula' 565 114 130 29
 $limits=widget ([Windows.Forms.DataGridView]::new()) $baseP '' 0 0 850 250
 $limits.Dock='Fill'
 $limits.AllowUserToAddRows=$limits.AllowUserToDeleteRows=$false
 [void]$limits.Columns.Add('param','Parametru (mm)')
 [void]$limits.Columns.Add('value','Valori \u00b7 separator ;')
 $limits.Columns[0].ReadOnly=$true
+$limits.Columns[0].SortMode=$limits.Columns[1].SortMode='NotSortable'
 $limits.AutoSizeColumnsMode='Fill'
 function noteP($msg){[void][Windows.Forms.MessageBox]::Show($form,[string]$msg,'Profiluri','OK','Warning')}
 function yesP($msg){return [Windows.Forms.MessageBox]::Show($form,$msg,'Profiluri','YesNo','Question','Button2') -eq 'Yes'}
 function discardP {return !$admin.dirty -or (yesP 'Abandona\u021bi modific\u0103rile nesalvate ale profilului?')}
 function touchP {if(!$admin.loading -and !$book.ReadOnly){$admin.dirty=$true;$statusP.Text='Modific\u0103ri nesalvate'}}
 function strP($x){return [Convert]::ToString($x,[Globalization.CultureInfo]::InvariantCulture)}
-function addPRow($rule){
-    $idx=$book.Rows.Add()
-    foreach($key in $names){
-        $value=$rule.$key
-        if($key -eq 'exception'){$book.Rows[$idx].Cells[$key].Value=[bool]$value;continue}
-        $sep=if($key -eq 'diameters'){'; '}else{'..'}
-        $book.Rows[$idx].Cells[$key].Value=(@($value | ForEach-Object {strP $_}) -join $sep)
-    }
+# Store native JSON in the existing row. The visible grid is only a rule index.
+function categoryP($rule){
+    if($rule.exception -or $rule.decision -ne 'Permis'){return 5}
+    if($rule.hinge){return 2}
+    if($rule.longSide -or $rule.shortSide){return 4}
+    if($rule.thickness -or ($rule.material -and $rule.material -ne '*')){return 3}
+    if($rule.type -like 'Cant*'){return 1}
+    return 0
 }
+$categories='G\u0103urire pe fa\u021b\u0103','G\u0103urire pe cant','Balamale','Materiale \u0219i grosimi','Dimensiuni panouri','Prelucr\u0103ri speciale \u0219i excep\u021bii'
+function scopeP($rule){
+    $values=@($rule.type)
+    if($rule.hinge){$values+='cup\u0103 de balama'}
+    if($rule.material -and $rule.material -ne '*'){$values+=$rule.material}
+    foreach($key in 'thickness','longSide','shortSide','diameter'){
+        if($rule.$key){
+            $pair=$rule.$key
+            $val=if($pair[0] -eq $pair[1]){strP $pair[0]}else{(strP $pair[0])+'\u2013'+(strP $pair[1])}
+            $values+=(@{thickness='grosime';longSide='latura lung\u0103';shortSide='latura scurt\u0103';diameter='\u00d8 vizat'}[$key]+' '+$val+' mm')
+        }
+    }
+    return $values -join ' \u00b7 '
+}
+function summaryP($rule){
+    $parts=@($rule.decision)
+    if($rule.diameters.Count){$parts+=('\u00d8 '+(@($rule.diameters|ForEach-Object {strP $_}) -join '; ')+' mm')}
+    if($rule.exactDepth){$parts+=('ad\u00e2ncime exact\u0103 '+(strP $rule.exactDepth)+' mm')}
+    if($rule.minDepth){$parts+=('minimum '+(strP $rule.minDepth)+' mm')}
+    if($rule.maxDepth){$parts+=('maximum '+(strP $rule.maxDepth)+' mm')}
+    if($rule.decision -eq 'Permis' -and !$rule.exactDepth -and (!$rule.minDepth -or !$rule.maxDepth) -and $rule.type -in $payload.technology.types[0],$payload.technology.types[2]){$parts+='ad\u00e2ncime de verificat'}
+    if($rule.exception){$parts+='excep\u021bie prioritar\u0103'}
+    if($rule.note){$parts+=$rule.note}
+    return $parts -join ' \u00b7 '
+}
+function putRule($idx,$rule){
+    $rr=$book.Rows[$idx]
+    $rr.Tag=$rule
+    $rr.Cells[0].Value=$categories[(categoryP $rule)]
+    $rr.Cells[1].Value=scopeP $rule
+    $rr.Cells[2].Value=summaryP $rule
+}
+function addPRow($rule){putRule ($book.Rows.Add()) $rule}
+function comboR($hostR,$arr,$i,$x,$y,$width){
+    $c=widget ([Windows.Forms.ComboBox]::new()) $hostR '' $x $y $width 28
+    $c.DropDownStyle='DropDownList'
+    $c.Items.AddRange([object[]]$arr)
+    $c.SelectedIndex=[int]$i
+    return $c
+}
+function captionR($parentR,$captionR,$xR,$yR,$wR){
+    $lbl=widget ([Windows.Forms.Label]::new()) $parentR $captionR $xR $yR $wR 24
+    $lbl.TextAlign='MiddleLeft'
+    return $lbl
+}
+function inputR($hostR,$initial,$x,$y,$width){
+    $ctrl=widget ([Windows.Forms.TextBox]::new()) $hostR ([string]$initial) $x $y $width 26
+    $ctrl.Text=([string]$initial).Replace('.',',')
+    return $ctrl
+}
+function dimensionR($valueR,$labelR){
+    try{$n=numberP $valueR}catch{throw ($labelR+': introduce\u021bi un num\u0103r pozitiv \u00een mm, de exemplu 13,6.')}
+    if(!$n -or $n -le 0 -or $n -ne [Math]::Round($n,5)){throw ($labelR+': indica\u021bi o valoare pozitiv\u0103 cu maximum 5 zecimale.')}
+    return $n
+}
+function ruleForm([int]$idx){
+    if($book.ReadOnly){return}
+    $editR=$idx -ge 0
+    $rule=if($editR){$book.Rows[$idx].Tag}else{[pscustomobject]@{type=$payload.technology.types[0];decision='Permis';material='*'}}
+    $win=[Windows.Forms.Form]::new()
+    try{
+        $win.Font=$form.Font
+        $win.Text=if($editR){'Modific\u0103 regula'}else{'Adaug\u0103 regul\u0103'}
+        $win.StartPosition='CenterParent'
+        $win.AutoScaleMode='None'
+        $win.ClientSize=[Drawing.Size]::new((px 755),(px 587))
+        $win.MinimumSize=[Drawing.Size]::new((px 610),(px 370))
+        $win.Size=[Drawing.Size]::new([Math]::Min($win.Width,$area.Width),[Math]::Min($win.Height,$area.Height))
+        $bodyR=widget ([Windows.Forms.Panel]::new()) $win '' 0 0 755 530
+        $bodyR.Dock='Fill'
+        $bodyR.AutoScroll=$true
+        $bodyR.AutoScrollMinSize=[Drawing.Size]::new((px 722),(px 515))
+        $bottomR=widget ([Windows.Forms.Panel]::new()) $win '' 0 0 755 50
+        $bottomR.Dock='Bottom'
+        $bottomR.SendToBack()
+        $saveR=widget ([Windows.Forms.Button]::new()) $bottomR 'Confirm\u0103 regula' 0 6 155 32
+        $abortR=widget ([Windows.Forms.Button]::new()) $bottomR 'Anulare' 0 6 100 32
+        $saveR.Left=$bottomR.ClientSize.Width-(px 282)
+        $abortR.Left=$bottomR.ClientSize.Width-(px 117)
+        $saveR.Anchor=$abortR.Anchor='Top,Right'
+        $abortR.DialogResult='Cancel'
+        $win.CancelButton=$abortR
+        [void](captionR $bodyR 'Categorie' 15 8 268)
+        [void](captionR $bodyR 'Opera\u021biune' 295 8 204)
+        [void](captionR $bodyR 'Decizie' 515 8 181)
+        $catR=comboR $bodyR $categories (categoryP $rule) 15 32 265
+        $typeR=comboR $bodyR $payload.technology.types (([string[]]$payload.technology.types).IndexOf([string]$rule.type)) 295 32 205
+        $decR=comboR $bodyR $payload.technology.policies (([string[]]$payload.technology.policies).IndexOf([string]$rule.decision)) 515 32 190
+        $exR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Excep\u021bie tehnologic\u0103 prioritar\u0103' 15 66 284 25
+        $exR.Checked=[bool]$rule.exception
+        $cupR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Doar cupa unei balamale identificate' 295 66 401 25
+        $cupR.Checked=[bool]$rule.hinge
+        $matR=comboR $bodyR @('Orice','PAL','MDF','PFL','HDF') 0 15 125 149
+        $matR.DropDownStyle='DropDown'
+        if($rule.material -and $rule.material -ne '*'){$matR.Text=$rule.material}
+        [void](captionR $bodyR 'Material' 15 98 135)
+        $rangesR=@{}
+        $keysR='thickness','longSide','shortSide','diameter'
+        $titlesR='Grosime','Latura lung\u0103','Latura scurt\u0103','\u00d8 vizat'
+        for($n=0;$n -lt 4;$n++){
+            $key=$keysR[$n];$x=175+135*$n
+            [void](captionR $bodyR $titlesR[$n] $x 98 130)
+            $pr=$rule.$key
+            $modeR=comboR $bodyR @('Orice','Exact','Interval') 0 $x 125 122
+            $loR=inputR $bodyR '' $x 158 57
+            $hiR=inputR $bodyR '' ($x+61) 158 61
+            if($pr){
+                $modeR.SelectedIndex=if($pr[0] -eq $pr[1]){1}else{2}
+                $loR.Text=strP $pr[0];$hiR.Text=strP $pr[1]
+            }
+            $rangesR[$key]=@($modeR,$loR,$hiR,$titlesR[$n])
+        }
+        $allowedR=captionR $bodyR '\u00d8 admise (mm) \u00b7 separa\u021bi cu ;' 15 198 263
+        $diaR=inputR $bodyR (@($rule.diameters|ForEach-Object {strP $_}) -join '; ') 15 224 264
+        $depthR=captionR $bodyR 'Ad\u00e2ncime efectiv\u0103 (mm)' 294 198 205
+        $how=if($rule.exactDepth){4}elseif($rule.minDepth -and $rule.maxDepth){3}elseif($rule.minDepth){1}elseif($rule.maxDepth){2}else{0}
+        $modeD=comboR $bodyR @('F\u0103r\u0103 limit\u0103','Minim\u0103','Maxim\u0103','Interval','Exact\u0103') $how 294 224 178
+        $aR=inputR $bodyR $null 488 224 96
+        $bR=inputR $bodyR $null 596 224 108
+        $aR.Text=if($rule.exactDepth){strP $rule.exactDepth}elseif($rule.minDepth){strP $rule.minDepth}elseif($rule.maxDepth){strP $rule.maxDepth}else{''}
+        if($how -eq 3){$bR.Text=strP $rule.maxDepth}
+        [void](captionR $bodyR 'Not\u0103 tehnologic\u0103 / motivul restric\u021biei' 15 268 660)
+        $noteR=widget ([Windows.Forms.TextBox]::new()) $bodyR ([string]$rule.note) 15 294 690 26
+        $tipR=captionR $bodyR 'Intervalele sunt inclusive. Ad\u00e2ncimea efectiv\u0103 se m\u0103soar\u0103 \u00een material, \u00een mm.' 15 329 695
+        $recap=widget ([Windows.Forms.Label]::new()) $bodyR '' 15 361 690 139
+        $recap.Padding=[Windows.Forms.Padding]::new((px 10))
+        $recap.BackColor=[Drawing.Color]::AliceBlue
+        $recap.AutoEllipsis=$true
+        $workR=@{item=$null;silent=$true}
+        function reviewR {
+            $workR.item=$null
+            $permit=$decR.SelectedIndex -eq 0
+            $blind=$typeR.SelectedIndex -in 0,2
+            $allowedR.Visible=$diaR.Visible=$permit
+            $modeD.Visible=$depthR.Visible=$permit
+            $aR.Visible=$permit -and $modeD.SelectedIndex -gt 0
+            $bR.Visible=$permit -and $modeD.SelectedIndex -eq 3
+            $cupR.Enabled=$typeR.SelectedIndex -eq 0
+            if(!$cupR.Enabled){$cupR.Checked=$false}
+            $newRule=@{type=$typeR.Text;material=$matR.Text.Trim();decision=$decR.Text;exception=$exR.Checked;diameters=@();minDepth=$null;maxDepth=$null;exactDepth=$null;note=$noteR.Text.Trim()}
+            if(!$newRule.material -or $newRule.material -eq 'Orice'){$newRule.material='*'}
+            if($cupR.Checked){$newRule.hinge=$true}
+            foreach($key in $keysR){
+                $pair=$rangesR[$key]
+                $m=$pair[0].SelectedIndex
+                $pair[1].Visible=$m -gt 0
+                $pair[2].Visible=$m -eq 2
+                $newRule[$key]=$null
+            }
+            try{
+                foreach($key in $keysR){
+                    $pair=$rangesR[$key]
+                    $m=$pair[0].SelectedIndex
+                    if(!$m){continue}
+                    $lo=dimensionR $pair[1].Text $pair[3]
+                    $hi=if($m -eq 2){dimensionR $pair[2].Text $pair[3]}else{$lo}
+                    if($lo -gt $hi){throw ($pair[3]+': minimul trebuie s\u0103 fie cel mult egal cu maximul.')}
+                    $newRule[$key]=@($lo,$hi)
+                }
+                if($permit){
+                    foreach($dR in $diaR.Text.Split(';')){$newRule.diameters+=(dimensionR $dR 'Diametre admise')}
+                    $modeN=$modeD.SelectedIndex
+                    if($modeN){
+                        $nR=dimensionR $aR.Text 'Ad\u00e2ncime'
+                        if($modeN -eq 4){$newRule.exactDepth=$nR}
+                        elseif($modeN -eq 2){$newRule.maxDepth=$nR}
+                        else{
+                            $newRule.minDepth=$nR
+                            if($modeN -eq 3){
+                                $newRule.maxDepth=dimensionR $bR.Text 'Ad\u00e2ncime maxim\u0103'
+                                if($nR -gt $newRule.maxDepth){throw 'Ad\u00e2ncime: minimul nu poate dep\u0103\u0219i maximul.'}
+                            }
+                        }
+                    }
+                }
+                $recap.ForeColor=[Drawing.Color]::MidnightBlue
+                $recap.Text='Rezumat \u00een mm'+[Environment]::NewLine+(scopeP $newRule)+[Environment]::NewLine+(summaryP $newRule)
+                $workR.item=[pscustomobject]$newRule
+            }catch{$recap.ForeColor=[Drawing.Color]::Firebrick;$recap.Text=$_.Exception.Message}
+            $saveR.Enabled=$null -ne $workR.item
+        }
+        $catR.add_SelectedIndexChanged({
+            $typeR.Enabled=$true
+            $exR.Checked=$catR.SelectedIndex -eq 5
+            $cupR.Checked=$false
+            switch($catR.SelectedIndex){
+                0 {if($typeR.SelectedIndex -ge 2){$typeR.SelectedIndex=0}}
+                1 {if($typeR.SelectedIndex -lt 2){$typeR.SelectedIndex=2}}
+                2 {$typeR.SelectedIndex=0;$cupR.Checked=$true}
+                5 {$decR.SelectedIndex=1}
+            }
+            reviewR
+        })
+        foreach($ctrlR in $typeR,$decR,$modeD){$ctrlR.add_SelectedIndexChanged({reviewR})}
+        foreach($pairR in $rangesR.Values){
+            $pairR[0].add_SelectedIndexChanged({reviewR})
+            $pairR[1].add_TextChanged({reviewR})
+            $pairR[2].add_TextChanged({reviewR})
+        }
+        foreach($txtR in $diaR,$noteR,$matR,$aR,$bR){$txtR.add_TextChanged({reviewR})}
+        $cupR.add_CheckedChanged({reviewR})
+        $exR.add_CheckedChanged({reviewR})
+        $saveR.add_Click({reviewR;if($workR.item){$win.DialogResult='OK'}})
+        reviewR
+        if($win.ShowDialog($form) -eq 'OK'){
+            if(!$editR){$idx=$book.Rows.Add()}
+            putRule $idx $workR.item
+            $book.CurrentCell=$book.Rows[$idx].Cells[0]
+            $removeP.Enabled=$true
+            touchP
+        }
+    }finally{$win.Dispose()}
+}
+
+# The inherited profile is kept in its original schema. The key stays in Tag.
+$limits.ReadOnly=$true
+$limits.EditMode='EditProgrammatically'
+$limits.SelectionMode='FullRowSelect'
+$limits.MultiSelect=$false
+function baseEditP([int]$indexP){
+    if($book.ReadOnly -or $indexP -lt 0){return}
+    $itemL=$limits.Rows[$indexP]
+    $labelL=$itemL.Cells[0].Value
+    $codeL=$itemL.Tag
+    $rangeL=$codeL -eq 'standard' -or $codeL -match 'Panel'
+    $manyL=$codeL -in 'face','edge'
+    $oldL=$itemL.Cells[1].Value.Split(';')
+    $windowL=[Windows.Forms.Form]::new()
+    try{
+        $windowL.Text='Regul\u0103 mo\u0219tenit\u0103 \u00b7 mm'
+        $windowL.Font=$form.Font
+        $windowL.FormBorderStyle='FixedDialog'
+        $windowL.ClientSize=[Drawing.Size]::new((px 535),(px 233))
+        $windowL.StartPosition='CenterParent'
+        $windowL.MaximizeBox=$windowL.MinimizeBox=$false
+        [void](captionR $windowL $labelL 15 11 505)
+        $legendL=if($manyL){'Lista diametrelor \u00een ordine cresc\u0103toare \u00b7 separator ;'}elseif($codeL -eq 'standard'){'Grosime minim\u0103 / grosime maxim\u0103'}elseif($rangeL){'Latura lung\u0103 / latura scurt\u0103'}else{'Valoarea limitei \u00een milimetri'}
+        [void](captionR $windowL $legendL 15 41 505)
+        $firstL=inputR $windowL $itemL.Cells[1].Value 15 70 495
+        if($rangeL){$firstL.Text=$oldL[0].Trim();$firstL.Width=px 235;$lastL=inputR $windowL $oldL[1].Trim() 260 70 250}
+        $msgL=widget ([Windows.Forms.Label]::new()) $windowL '' 15 103 501 67
+        $msgL.ForeColor=[Drawing.Color]::DarkBlue
+        $okL=widget ([Windows.Forms.Button]::new()) $windowL 'Confirm\u0103' 259 183 122 30
+        $quitL=widget ([Windows.Forms.Button]::new()) $windowL 'Anulare' 388 183 122 30
+        $quitL.DialogResult='Cancel';$windowL.CancelButton=$quitL
+        $valueL=@{pending=''}
+        function checkLimit {
+            try{
+                $valuesL=if($rangeL){@($firstL.Text,$lastL.Text)}else{$firstL.Text.Split(';')}
+                $numbersL=@(foreach($inputL in $valuesL){dimensionR $inputL $labelL})
+                if(!$manyL -and !$rangeL -and $numbersL.Count -ne 1){throw ($labelL+': introduce\u021bi un singur num\u0103r.')}
+                if($rangeL -and $codeL -eq 'standard' -and $numbersL[0] -ge $numbersL[1]){throw 'Grosimi standard: indica\u021bi \u00eent\u00e2i limita inferioar\u0103, apoi limita superioar\u0103.'}
+                if($codeL -like '*Panel*' -and $numbersL[0] -lt $numbersL[1]){throw 'Dimensiuni panou: introduce\u021bi \u00eent\u00e2i latura lung\u0103.'}
+                if($manyL){for($ixL=1;$ixL -lt $numbersL.Count;$ixL++){if($numbersL[$ixL] -le $numbersL[$ixL-1]){throw 'Ordona\u021bi diametrele cresc\u0103tor, f\u0103r\u0103 duplicate.'}}}
+                $valueL.pending=@($numbersL|ForEach-Object {strP $_}) -join '; '
+                $msgL.Text=$labelL+' \u00b7 '+$valueL.pending+' mm'
+                if($codeL -eq 'throughOnly'){$msgL.Text='Panou de '+$valueL.pending+' mm \u2014 doar g\u0103urire str\u0103puns\u0103 pe fa\u021b\u0103'}
+                if($codeL -eq 'noFiber'){$msgL.Text='G\u0103urire interzis\u0103 \u00een PFL de '+$valueL.pending+' mm'}
+                $okL.Enabled=$true
+            }catch{$okL.Enabled=$false;$msgL.Text=$_.Exception.Message}
+        }
+        $firstL.add_TextChanged({checkLimit})
+        if($rangeL){$lastL.add_TextChanged({checkLimit})}
+        $okL.add_Click({checkLimit;if($okL.Enabled){$windowL.DialogResult='OK'}})
+        checkLimit
+        if($windowL.ShowDialog($form) -eq 'OK'){
+            $itemL.Cells[1].Value=$valueL.pending
+            if($codeL -in 'noFiber','throughOnly'){$itemL.Cells[0].Value=$msgL.Text}
+            touchP
+        }
+    }finally{$windowL.Dispose()}
+}
+$limits.add_CellDoubleClick({param($sender,$eventArgs);baseEditP $eventArgs.RowIndex})
+function switchRuleP{
+    $baseActive=$pages.SelectedTab -eq $baseP
+    $editP.Enabled=!$book.ReadOnly -and $(if($baseActive){$limits.Rows.Count -gt 0}else{$book.Rows.Count -gt 0})
+    $addP.Enabled=!$book.ReadOnly -and !$baseActive
+    $removeP.Enabled=!$book.ReadOnly -and !$baseActive -and $book.Rows.Count -gt 0
+}
+$pages.add_SelectedIndexChanged({switchRuleP})
 function selectP($idx,$draft){
     $admin.loading=$true
     try{
@@ -1714,7 +2017,7 @@ function selectP($idx,$draft){
             $nameP.Text=$payload.profiles[$idx].name
             $srcP.Text=$draft.source.document
         }
-        foreach($ctrl in $nameP,$revP,$dateP,$srcP,$book,$limits){$ctrl.ReadOnly=$locked}
+        foreach($ctrl in $nameP,$revP,$dateP,$srcP,$book){$ctrl.ReadOnly=$locked}
         $deleteP.Enabled=!$locked -and !$admin.draft
         $useP.Enabled=!$admin.draft -and ($idx -ne 0 -or $null -ne $draft)
         $copyP.Enabled=$exportP.Enabled=!$admin.draft -and $null -ne $draft
@@ -1734,10 +2037,14 @@ function selectP($idx,$draft){
                 if($bits[0] -eq 'minPanel'){$val=$val[[int]$bits[1]]}
                 $li=$limits.Rows.Add($paramText[$limits.Rows.Count],(@($val|ForEach-Object {strP $_}) -join '; '))
                 $limits.Rows[$li].Tag=$key
+                $limits.Rows[$li].Cells[0].ToolTipText='Dublu clic pentru a edita valoarea \u00een copia profilului.'
+                if($key -eq 'noFiber'){$limits.Rows[$li].Cells[0].Value='G\u0103urire interzis\u0103 \u00een PFL de '+(strP $val)+' mm'}
+                if($key -eq 'throughOnly'){$limits.Rows[$li].Cells[0].Value='Panou de '+(strP $val)+' mm \u2014 doar g\u0103urire str\u0103puns\u0103 pe fa\u021b\u0103'}
             }
             if($locked){$pages.SelectedTab=$baseP}
         }else{$pages.TabPages.Remove($baseP)}
-        $removeP.Enabled=!$locked -and $book.Rows.Count -gt 0
+        $editP.Enabled=$removeP.Enabled=!$locked -and $book.Rows.Count -gt 0
+        switchRuleP
         $admin.dirty=$admin.draft
         $statusP.Text=if($payload.technology.warning){$payload.technology.warning}elseif($locked){'Profil protejat. Pentru modific\u0103ri, duplica\u021bi profilul.'}elseif($admin.draft){'Profil \u00een lucru. Salva\u021bi pentru activare.'}else{$payload.technology.file}
     } finally {$admin.loading=$false}
@@ -1756,27 +2063,7 @@ function makeP {
     $doc.date=$dateP.Text
     $doc.source=$srcP.Text
     $items=@()
-    foreach($lineP in $book.Rows){
-        $rowP=@{}
-        foreach($key in $names){
-            $v=([string]$lineP.Cells[$key].Value).Trim()
-            if($key -eq 'exception'){$rowP[$key]=[bool]$lineP.Cells[$key].Value}
-            elseif($key -in 'type','material','note','decision'){$rowP[$key]=$v}
-            elseif($key -eq 'diameters'){
-                $rowP[$key]=@()
-                if($v){foreach($n in $v.Split(';')){$rowP[$key]+=(numberP $n)}}
-            }elseif($key -in 'thickness','longSide','shortSide','diameter'){
-                $rowP[$key]=$null
-                if($v){
-                    $pair=$v -split '[.][.]'
-                    if($pair.Count -eq 1){$pair=@($v,$v)}
-                    if($pair.Count -ne 2){throw 'Interval invalid'}
-                    $rowP[$key]=@((numberP $pair[0]),(numberP $pair[1]))
-                }
-            }else{$rowP[$key]=numberP $v}
-        }
-        $items+=$rowP
-    }
+    foreach($lineP in $book.Rows){$items+=$lineP.Tag}
     $doc.rules=$items
     if($doc.base){
         foreach($lineP in $limits.Rows){
@@ -1785,9 +2072,9 @@ function makeP {
             if(!$vals.Count){throw 'Limit\u0103 mo\u0219tenit\u0103 lips\u0103.'}
             $key=$bits[0]
             if($key -eq 'minPanel'){$doc.base.minPanel[[int]$bits[1]]=$vals}
-            elseif($key -eq 'maxFace'){if($vals.Count -ne 1){throw $key};$doc.base.maxFace.($bits[1])=$vals[0]}
+            elseif($key -eq 'maxFace'){if($vals.Count -ne 1){throw ($lineP.Cells[0].Value+': introduce\u021bi un singur num\u0103r \u00een mm.')};$doc.base.maxFace.($bits[1])=$vals[0]}
             elseif($key -in 'face','edge','standard','maxPanel'){$doc.base.$key=$vals}
-            else{if($vals.Count -ne 1){throw $key};$doc.base.$key=$vals[0]}
+            else{if($vals.Count -ne 1){throw ($lineP.Cells[0].Value+': introduce\u021bi un singur num\u0103r \u00een mm.')};$doc.base.$key=$vals[0]}
         }
     }
     return $doc
@@ -1800,7 +2087,7 @@ function populateP {
     }finally{$admin.loading=$false}
 }
 function postP($cmd){
-    if($admin.busy){return}
+    if($admin.busy -or $scene.busy -or $scene.offline){return}
     $cmd.index=if($cmd.create){$payload.profiles.Count}else{[Math]::Max(0,[int]$admin.index)}
     $cmd.version=$payload.technology.version
     $jsonP=ConvertTo-Json -InputObject $cmd -Depth 20 -Compress
@@ -1810,6 +2097,7 @@ function postP($cmd){
     $admin.start=[datetime]::UtcNow
     $tabs.Enabled=$false
     $timerP.Start()
+    showScene
 }
 $inP=[IO.Path]::Combine($job,'profile.req')
 $outP=[IO.Path]::Combine($job,'profile.json')
@@ -1825,6 +2113,7 @@ $timerP.add_Tick({
     [IO.File]::Delete($outP)
     $tabs.Enabled=$true
     $admin.busy=$false
+    showScene
     if($resP.error){noteP $resP.error;return}
     if($resP.draft){selectP -1 $resP.draft;return}
     if($resP.message){$statusP.Text=$resP.message;return}
@@ -1841,16 +2130,17 @@ $timerP.add_Tick({
         $state.profile=-1
     }finally{$state.rebuilding=$false}
     refreshView
+    showScene
 })
 $tabs.add_Selecting({
     param($s,$e)
-    if($admin.busy){$e.Cancel=$true;return}
+    if($admin.busy -or $scene.busy){$e.Cancel=$true;return}
     if($e.TabPage -eq $settings){finishInput;if(!$admin.dirty){selectP $choice.SelectedIndex $null}}
     elseif($admin.dirty){if(!(discardP)){$e.Cancel=$true;return};selectP $choice.SelectedIndex $null}
 })
-$tabs.add_SelectedIndexChanged({if($tabs.SelectedIndex -eq 1){$form.CancelButton=$null}else{$form.CancelButton=$cancel}})
+$tabs.add_SelectedIndexChanged({if($tabs.SelectedIndex -eq 1){$form.CancelButton=$null}else{$form.CancelButton=$null}})
 $form.add_FormClosing({param($s,$e)
-    if($e.CloseReason -eq 'UserClosing' -and ($admin.busy -or !(discardP))){$e.Cancel=$true}
+    if($e.CloseReason -eq 'UserClosing' -and ($admin.busy -or ($scene.busy -and !$scene.offline) -or !(discardP))){$e.Cancel=$true}
 })
 $list.add_SelectedIndexChanged({
     if($admin.loading){return}
@@ -1873,17 +2163,16 @@ $copyP.add_Click({
     else{draftP $clone.base ('Copie '+$clone.name) $clone.source $clone.rules}
 })
 $resetP.add_Click({if(discardP){selectP ([Math]::Max(0,[int]$admin.index)) $null}})
-$addP.add_Click({
-    $pages.SelectedIndex=0
-    addPRow @{type=$payload.technology.types[0];material='*';decision='Verificare';exception=$false}
-    $book.CurrentCell=$book.Rows[$book.Rows.Count-1].Cells[0]
-    $removeP.Enabled=$true
-    touchP
+$addP.add_Click({$pages.SelectedIndex=0;ruleForm -1})
+$editP.add_Click({
+    if($pages.SelectedTab -eq $baseP -and $limits.CurrentCell){baseEditP $limits.CurrentCell.RowIndex}
+    elseif($book.CurrentCell){ruleForm $book.CurrentCell.RowIndex}
 })
+$book.add_CellDoubleClick({param($sender,$eventArgs);if($eventArgs.RowIndex -ge 0){ruleForm $eventArgs.RowIndex}})
 $removeP.add_Click({
-    if($book.CurrentCell -and (yesP 'Elimina\u021bi regula selectat\u0103 din profil?')){
+    if(!$book.ReadOnly -and $book.CurrentCell -and (yesP 'Elimina\u021bi regula selectat\u0103 din profil?')){
         $book.Rows.RemoveAt($book.CurrentCell.RowIndex)
-        $removeP.Enabled=$book.Rows.Count -gt 0
+        $editP.Enabled=$removeP.Enabled=$book.Rows.Count -gt 0
         touchP
     }
 })
@@ -1913,20 +2202,180 @@ function transferP($action){
 }
 $importP.add_Click({transferP 'import'})
 $exportP.add_Click({transferP 'export'})
+$sceneReq=[IO.Path]::Combine($job,'scene.req')
+$sceneRes=[IO.Path]::Combine($job,'scene.json')
+$offline=[IO.Path]::Combine($job,'offline')
+$online=[IO.Path]::Combine($job,'online')
+$levelFile=[IO.Path]::Combine($job,'level')
+$scene=@{busy=$false;blocked=$false;offline=$false;level=0;message='';conflicts=@();gen=0}
+$sync=widget ([Windows.Forms.Button]::new()) $bar 'Sincronizeaz\u0103' 650 5 140 30
+$footer=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 36
+$footer.Dock='Bottom'
+$footer.SendToBack()
+$badge=widget ([Windows.Forms.Label]::new()) $footer '' 10 5 400 26
+$badge.TextAlign='MiddleLeft'
+$warningFont=[Drawing.Font]::new($form.Font,[Drawing.FontStyle]::Bold)
+$notice=widget ([Windows.Forms.LinkLabel]::new()) $footer '' 415 5 430 26
+$notice.Width=$footer.ClientSize.Width-(px 427)
+$notice.Anchor='Top,Left,Right'
+$notice.TextAlign='MiddleLeft'
+$notice.AutoEllipsis=$true
+$notice.add_LinkClicked({[void][Windows.Forms.MessageBox]::Show($form,(@($scene.message)+$scene.conflicts -join [Environment]::NewLine),'Sincronizare')})
+function showScene {
+    $outdated=$scene.blocked -or $scene.offline -or $scene.level -eq 2
+    $apply.Enabled=!$outdated -and !$scene.busy -and $payload.rows.Count -gt 0 -and !$scene.conflicts.Count -and ($choice.SelectedIndex -ne 0 -or $null -ne $payload.profiles[0].doc)
+    $sync.Enabled=!$scene.busy -and !$scene.offline
+    $badge.Font=if($outdated){$warningFont}else{$form.Font}
+    $badge.ForeColor=if($outdated){[Drawing.Color]::FromArgb(177,77,0)}else{[Drawing.Color]::DarkGreen}
+    $badge.Text=if($scene.offline){'Editor deconectat. Relansa\u021bi comanda \u00een BAZIS.'}elseif($outdated){'Scena a fost modificat\u0103. Sincroniza\u021bi editorul.'}elseif($scene.busy){'Se verific\u0103 scena\u2026'}else{'Editor sincronizat cu scena.'}
+    $notice.Text=if($scene.offline){'Edit\u0103rile sunt p\u0103strate. Reconecta\u021bi pentru sincronizare.'}elseif($scene.conflicts.Count){'Conflicte: '+$scene.conflicts.Count+' \u00b7 clic pentru detalii \u0219i confirmare'}elseif($scene.level -eq 1){'Selec\u021bie schimbat\u0103. Sincroniza\u021bi pentru noul domeniu.'}else{$scene.message}
+    if($scene.level -eq 1 -or $admin.busy){$apply.Enabled=$false}
+}
+function sendScene($action,$key,$result){
+    if($scene.offline -or $scene.busy -or $admin.busy){return}
+    if($action -eq 'sync' -and $admin.dirty){noteP 'Salva\u021bi sau abandona\u021bi mai \u00eent\u00e2i modific\u0103rile profilului.';return}
+    if($action -eq 'apply' -and !$apply.Enabled){return}
+    if($action -ne 'highlight'){finishInput}
+    $packet=@{action=$action;key=$key;name=$choice.Text;data=$result}
+    [IO.File]::WriteAllText($sceneReq+'.part',(ConvertTo-Json -InputObject $packet -Compress -Depth 10),$utf)
+    [IO.File]::Move($sceneReq+'.part',$sceneReq)
+    $scene.busy=$true
+    $scene.at=[DateTime]::UtcNow
+    $scene.message='Cerere transmis\u0103 c\u0103tre BAZIS'
+    $tabs.Enabled=$false
+    showScene
+}
+function replaceInventory($res){
+    $fresh=$res.inventory
+    $conflicts=[Collections.Generic.List[string]]::new()
+    $invalid=@{}
+    foreach($key in $res.conflicts){$invalid[$key]=$true}
+    $future=@{}
+    foreach($next in $fresh.rows){$future[$next.key]=$next}
+    foreach($old in $payload.rows){
+        if(!$old.edited -or $res.clear){continue}
+        $next=$future[$old.key]
+        if($next -and !$next.locked -and !$invalid[$old.key] -and $next.identity -and $next.identity -ceq $old.identity -and $payload.document -ceq $fresh.document){
+            foreach($col in 7,8,9){$next.cells[$col]=$old.cells[$col]}
+        }else{
+            $reason=if(!$next){'absent din domeniu sau regrupat'}elseif($next.locked){'defini\u021bie blocat\u0103'}else{'geometrie sau identitate schimbat\u0103'}
+            $conflicts.Add(($old.cells[0].Split([char]10)[0]+' \u00b7 '+$old.key+' \u00b7 '+$reason+' \u00b7 '+$(if($old.cells[7]){'\u0218terge'}else{'\u00d8 '+$old.cells[8]+' / ad. '+$old.cells[9]})))
+        }
+    }
+    if($res.missingProfile){$conflicts.Add('Profil indisponibil. Alege\u021bi un profil valid \u00een editor.')}
+    if($conflicts.Count){$scene.conflicts+=$conflicts.ToArray()}
+    $state.rebuilding=$true
+    try{
+        $grid.CurrentCell=$null
+        $grid.Rows.Clear()
+        $matrix.Clear()
+        $state.view=@()
+        $state.ordered=$null
+        $state.details.Clear()
+        $state.edits=0
+        $state.profile=-1
+        $state.counts=@(0,0,0,0)
+        $state.widths=''
+        $pendingRows.Clear()
+        $byKey.Clear()
+        foreach($set in $groups){$set.Clear()}
+        foreach($headRow in $heads){$headRow.line=$null}
+        $payload.rows=$fresh.rows
+        $payload.document=$fresh.document
+        $payload.scope=$fresh.scope
+        $payload.profiles=$fresh.profiles
+        $payload.technology=$fresh.technology
+        $state.total=[int](($payload.rows|Measure-Object -Property count -Sum).Sum)
+        $scene.gen+=1000000
+        bindRows
+        $choice.Items.Clear()
+        foreach($p in $payload.profiles){[void]$choice.Items.Add($p.name)}
+        $choice.SelectedIndex=$fresh.profile
+        $payload.profile=$fresh.profile
+        populateP
+        selectP $choice.SelectedIndex $null
+    }finally{$state.rebuilding=$false}
+    refreshView
+    if(!$payload.rows.Count){$scene.message='Nicio g\u0103urire \u00een domeniul selectat.'}
+}
+$notice.add_LinkClicked({
+    if($scene.conflicts.Count -and (yesP 'Confirma\u021bi c\u0103 a\u021bi verificat conflictele raportate? Valorile incompatibile nu se aplic\u0103.')){
+        $scene.conflicts=@()
+        showScene
+    }
+})
+$sync.add_Click({sendScene 'sync' '' $null})
+$sceneTimer=[Windows.Forms.Timer]::new()
+$sceneTimer.Interval=240
+$sceneTimer.add_Tick({
+    if([IO.File]::Exists($offline)){
+        if(!$scene.offline){
+            $scene.offline=$true
+            $scene.blocked=$true
+            $tabs.Enabled=$false
+            showScene
+        }
+        if([IO.File]::Exists($online)){
+            [IO.File]::Delete($online)
+            [IO.File]::Delete($offline)
+            foreach($pendingFile in $sceneReq,$sceneRes,$sceneReq+'.part',$checkReq,$checkOut,$inP,$outP){
+                if([IO.File]::Exists($pendingFile)){[IO.File]::Delete($pendingFile)}
+            }
+            $scene.offline=$scene.busy=$state.waiting=$admin.busy=$false
+            $timerP.Stop()
+            $tabs.Enabled=$true
+            $scene.message='Reconectat. Sincroniza\u021bi pentru a verifica edit\u0103rile.'
+            if(!$admin.dirty -and $tabs.SelectedIndex -eq 0){sendScene 'sync' '' $null}
+            showScene
+        }
+        return
+    }
+    if($scene.busy){
+        if([IO.File]::Exists($sceneReq) -or ![IO.File]::Exists($sceneRes)){
+            if(([DateTime]::UtcNow-$scene.at).TotalSeconds -gt 60){
+                $badge.Text='BAZIS nu a r\u0103spuns. Verifica\u021bi ferestrele de confirmare.'
+            }
+            return
+        }
+        $scene.busy=$false
+        $resp=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($sceneRes,$utf))
+        [IO.File]::Delete($sceneRes)
+        $tabs.Enabled=$true
+        $scene.message=$resp.message
+        if($resp.clear){foreach($r in $payload.rows){$r.cells[7]=$false;$r.cells[8]=$r.cells[9]='';$r.edited=$false};$state.edits=0;$grid.Invalidate()}
+        if($resp.inventory){
+            $scene.blocked=$false
+            $scene.level=0
+            replaceInventory $resp
+        }
+        if($resp.blocked){$scene.blocked=$true;noteP $resp.message}
+        showScene
+    }
+    if([IO.File]::Exists($levelFile)){
+        $lv=[IO.File]::ReadAllText($levelFile,$utf)
+        if($lv -in '0','1','2' -and [int]$lv -ne $scene.level){
+            $scene.level=[int]$lv
+            if($lv -eq '2'){$scene.blocked=$true}
+            showScene
+        }
+    }
+})
+$sceneTimer.Start()
+showScene
+
 populateP
 selectP $choice.SelectedIndex $null
 
 try {
     refreshView
-    if($payload.technology.warning -or !$payload.rows.Count){$tabs.SelectedIndex=1}
+    if($payload.technology.warning){$tabs.SelectedIndex=1}
     $phase='afi\u0219area ferestrei'
     [IO.File]::WriteAllText($signal,$phase,$utf)
-    $choiceResult=$form.ShowDialog()
-    if($choiceResult -eq 'OK'){
-        if($null -eq $state.result){throw 'Aplic\u0103 f\u0103r\u0103 r\u0103spuns.'}
-        $reply=@{kind='apply';data=$state.result}
-    }
+    [Windows.Forms.Application]::Run($form)
+    $reply=@{kind='cancel'}
 } finally {
+    $sceneTimer.Dispose()
+    $warningFont.Dispose()
     $timerP.Dispose()
     $checks.Dispose()
     $watch.Dispose()
@@ -2088,7 +2537,7 @@ if([IO.Directory]::Exists($job)){
     }
     // BAZIS drives this action via timers. A session owns only its own child
     // and its local data files. No native object is passed to the dialog.
-    function dialog(payload,done,lookup) {
+    function dialog(payload,done,lookup,scene) {
         var cp=require('child_process'), fs=require('fs'), path=require('path');
         if (!process.env.SystemRoot && !process.env.WINDIR) throw Error('Director Windows neconfirmat.');
         var exe=path.join(process.env.SystemRoot || process.env.WINDIR || '','System32','WindowsPowerShell','v1.0','powershell.exe');
@@ -2108,7 +2557,32 @@ if([IO.Directory]::Exists($job)){
         try {fs.accessSync(base,fs.constants.W_OK);}
         catch (_) {base=require('os').tmpdir();}
         if (!/^[a-z]:[\\/]/i.test(base)) throw Error('TEMP local indisponibil.');
-        var dir=fs.mkdtempSync(path.join(base,'paic-eg-'));
+        // Rendezvous is per local BAZIS process, never per document path or share.
+        // OnFinish detaches the command. Only a new user launch may bind it again.
+        var link=path.join(base,'paic-eg19-'+process.pid+'.session'), resume=false, lease=null;
+        if(scene && fs.existsSync(link)){
+            try{
+                var ticket=JSON.parse(fs.readFileSync(link,'utf8'));
+                if(/^paic-eg-[a-zA-Z0-9_-]+$/.test(ticket.name) && Number.isSafeInteger(ticket.pid) &&
+                    ticket.pid>0 && ticket.pid!==process.pid){
+                    var candidate=path.join(base,ticket.name);
+                    if(!fs.existsSync(path.join(candidate,'answer.json')) && fs.existsSync(path.join(candidate,'phase')) &&
+                        Date.now()-fs.statSync(path.join(candidate,'phase')).mtimeMs<18000){
+                        try{process.kill(ticket.pid,0);resume=true;lease=ticket;}catch(dead){if(dead.code!=='ESRCH') throw dead;}
+                    }
+                }
+            }catch(_) {}
+            if(!resume) try{fs.unlinkSync(link);}catch(_){}
+        }
+        var dir=resume?candidate:fs.mkdtempSync(path.join(base,'paic-eg-'));
+        var sceneIn=path.join(dir,'scene.req'), sceneOut=path.join(dir,'scene.json');
+        var disconnected=path.join(dir,'offline'), connected=path.join(dir,'online'), color=path.join(dir,'level');
+        var detached=false,lastLevel=-1,nextProbe=0;
+        function unlinkLink(){
+            if(!scene) return;
+            try{if(JSON.parse(fs.readFileSync(link,'utf8')).name===path.basename(dir))fs.unlinkSync(link);}catch(_){}
+        }
+
         var input=path.join(dir,'inventory.json'), phase=path.join(dir,'phase');
         var answer=path.join(dir,'answer.json'), part=path.join(dir,'answer.part');
         var request=path.join(dir,'details.req'), readyInfo=path.join(dir,'details.txt');
@@ -2118,17 +2592,25 @@ if([IO.Directory]::Exists($job)){
         var adminIn=path.join(dir,'profile.req'), adminOut=path.join(dir,'profile.json');
         var started=Date.now(), heartbeat=0, ready=false, stage='lansare PowerShell', published=0;
         function clean() {
-            [adminIn,adminOut,adminIn+'.part',adminOut+'.part',input,phase,answer,part,request,readyInfo,inputPart,outputPart,check,checked,check+'.part',checked+'.part'].forEach(function(f) {
+            if(detached)return;
+            unlinkLink();
+            [sceneIn,sceneOut,sceneIn+'.part',sceneOut+'.part',color,connected,disconnected,adminIn,adminOut,adminIn+'.part',adminOut+'.part',input,phase,answer,part,request,readyInfo,inputPart,outputPart,check,checked,check+'.part',checked+'.part'].forEach(function(f) {
                 try {fs.unlinkSync(f);} catch (_) {}
             });
             try {fs.rmdirSync(dir);} catch (_) {}
         }
-        function release() {
+        function release(suspend) {
             if (closed) return;
             closed=true;
 
             if (timer!==null) clearTimeout(timer);
-            if (child && child.pid && !exited && child.exitCode==null) {
+            if(suspend && scene && child && child.pid && !exited){
+                detached=true;
+                scene.detach();
+                try{fs.writeFileSync(disconnected,'1');}catch(_){}
+                return;
+            }
+            if (child && !resume && child.pid && !exited && child.exitCode==null) {
                 // Node's child handle belongs to this invocation only.
                 try {child.kill();} catch (_) {}
             }
@@ -2145,9 +2627,42 @@ if([IO.Directory]::Exists($job)){
             try {
                 var now=Date.now();
                 if (fault) throw fault;
+                if(resume && fs.existsSync(answer)){exited=true;child.exitCode=0;}
                 if (!ready && fs.existsSync(phase)) {
                     stage=fs.readFileSync(phase,'utf8').replace(/^\uFEFF/,'').trim() || stage;
                     if (stage==='shown') ready=true;
+                }
+                // A packet posted before ESC must never be replayed by a new action.
+                // The form discards unfinished requests before acknowledging a lease.
+                if(resume && (fs.existsSync(connected) || fs.existsSync(disconnected))){
+                    if(!fs.existsSync(answer) && Date.now()-started<18000){timer=setTimeout(poll,160);return;}
+                    if(!fs.existsSync(answer))throw Error('Reconectare neconfirmat\u0103. Verifica\u021bi fereastra editorului.');
+                }
+                if(ready && scene && !exited && !fs.existsSync(answer)){
+                    if(now>=nextProbe){
+                        nextProbe=now+530;
+                        var level=scene.status();
+                        if(level!==lastLevel){
+                            fs.writeFileSync(color,String(level),'utf8');lastLevel=level;
+                        }
+                    }
+                    if(fs.existsSync(sceneIn) && !fs.existsSync(sceneOut)){
+                        var result;
+                        try{
+                            var packet=strictJson(fs.readFileSync(sceneIn,'utf8'),16777216);
+                            result=scene.handle(packet);
+                            lookup=scene.lookup();payload=scene.payload();
+                            // Publish the post-operation level before the inventory. Otherwise a
+                        // stale level from the last probe can latch Apply off after a sync.
+                        var nextLevel=scene.status();
+                        fs.writeFileSync(color,String(nextLevel),'utf8');
+                        lastLevel=nextLevel;nextProbe=Date.now()+530;
+                        }catch(problem){result={blocked:true,message:String(problem.message || problem).slice(0,440)};}
+                        if(detached || closed)return;
+                        fs.writeFileSync(sceneOut+'.part',JSON.stringify(result),{flag:'wx',encoding:'utf8'});
+                        fs.renameSync(sceneOut+'.part',sceneOut);
+                        fs.unlinkSync(sceneIn);
+                    }
                 }
                 if(ready && !exited && fs.existsSync(adminIn) && !fs.existsSync(adminOut) && !fs.existsSync(answer)){
                     var outcome;
@@ -2171,8 +2686,7 @@ if([IO.Directory]::Exists($job)){
                 if (ready && !exited && fs.existsSync(request) && !fs.existsSync(readyInfo) && !fs.existsSync(answer)) {
                     var requested=fs.readFileSync(request,'utf8').replace(/^\ufeff/,'');
                     var content=lookup.get(requested);
-                    if (!content) throw Error('R\u00e2ndul cerut nu mai exist\u0103.');
-                    fs.writeFileSync(outputPart,requested+'\n'+describe(content),{flag:'wx',encoding:'utf8'});
+                                        fs.writeFileSync(outputPart,requested+'\n'+(content?describe(content):'Sincroniza\u021bi r\u00e2ndul \u0219i redeschide\u021bi detaliile.'),{flag:'wx',encoding:'utf8'});
                     fs.renameSync(outputPart,readyInfo);
                     fs.unlinkSync(request);
                 }
@@ -2207,6 +2721,14 @@ if([IO.Directory]::Exists($job)){
             complete(null,reply.kind==='apply'?reply.data:null);
         }
         try {
+            if(resume){
+                child={pid:lease.pid,exitCode:null};
+                ready=true;
+                if(!fs.existsSync(disconnected))throw Error('Editorul este deja conectat la BAZIS.');
+                if(!fs.existsSync(connected))fs.writeFileSync(connected,String(process.pid),{flag:'wx'});
+                timer=setTimeout(poll,120);
+                return release;
+            }
             fs.writeFileSync(input,JSON.stringify(payload),{encoding:'utf8',flag:'wx'});
             var env=Object.assign({},process.env,{PAIC_EG_SESSION:dir,PAIC_EG_HOST:String(process.pid)});
             child=cp.spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',program],
@@ -2216,6 +2738,7 @@ if([IO.Directory]::Exists($job)){
             child.once('close',function(){if(closed) clean();});
             child.unref();
             if (!child.pid) throw Error('PowerShell nu a pornit. Verific\u0103 disponibilitatea aplica\u021biei.');
+            if(scene)fs.writeFileSync(link,JSON.stringify({name:path.basename(dir),pid:child.pid}),{flag:'wx',encoding:'utf8'});
             timer=setTimeout(poll,125);
         } catch(e) {release();throw e;}
         return release;
@@ -2267,6 +2790,172 @@ if([IO.Directory]::Exists($job)){
         return null;
     }
 
+    // Snapshot the receiver as well as the definition. Never persist COM references.
+    function xyz(v){return v?[v.x,v.y,v.z]:null;}
+    function pose(o){
+        return ['Position','GMin','GMax','AxisX','AxisY','AxisZ'].map(function(k){return xyz(get(o,k));});
+    }
+    function witness(src){
+        return [src.id,src.mode,src.diameter,src.depth,src.receivers,src.operations.map(function(o){
+            return [o.panel,o.index,o.mode,o.side,o.real,o.diameter,o.offset,o.entryShift,o.issue,o.name,o.entry,o.origin];
+        })];
+    }
+    function stampRow(row,domain){
+        var hash=require('crypto').createHash('sha256');
+        hash.update(JSON.stringify([domain,row.key,row.ops.map(function(o){return [o.source.id,o.panel.uid,o.index];})]));
+        row.sources.forEach(function(src){hash.update(JSON.stringify(witness(src)));});
+        return hash.digest('hex');
+    }
+    function selectionKey(){
+        if(typeof Model==='undefined')throw Error('Model \u00eenchis.');
+        var ids=[], n=Model.SelectionCount;
+        for(var i=0;i<n;i++){
+            var obj=n===1 && Model.Selected && Model.Selected.UID!=null ? Model.Selected : Model.Selections[i];
+            if(!obj || obj.UID==null) throw Error('Selec\u021bie f\u0103r\u0103 UID. Verifica\u021bi domeniul.');
+            ids.push(String(obj.UID));
+        }
+        return JSON.stringify(ids.sort());
+    }
+    function sample(obj){
+        var holes=get(obj,'Holes'), count=holes && holes.Count, parts=[];
+        if(count>0){
+            var list=get(holes,'Holes') || get(holes,'Items') || holes;
+            for(var k=0;k<count;k++){
+                var h=list[k];
+                parts.push([h.Diameter,h.Depth,h.DrillMode,xyz(h.Position),xyz(h.Direction)]);
+            }
+        }
+        return JSON.stringify([obj.UID,obj.Name,obj.Visible,obj.Count,obj.Thickness,obj.MaterialName,
+            get(get(obj,'Cuts'),'Count'),get(get(obj,'Contour'),'Count'),pose(obj),count,parts]);
+    }
+    // Each tick observes a bounded slice; no native drilling pass in this path.
+    function currentMember(model,trail){
+        for(var i=0;i<trail.length;i++){
+            if(!model || model.Count<=trail[i]) return null;
+            model=(get(model,'Objects') || model)[trail[i]];
+        }
+        return model;
+    }
+    function monitor(model){
+        var keys=[], cursor=0, size=model.Count, file=Action.ModelFilename, selected=selectionKey(), dirty=false;
+        var id=String(get(model,'UID') || '')+'|'+String(file || '');
+        function same(){
+            if(Model!==model || Action.ModelFilename!==file) throw Error('Document schimbat. \u00cenchide\u021bi editorul \u0219i deschide\u021bi-l \u00een documentul corect.');
+        }
+        function remember(data){
+            same();
+            keys=[];size=model.Count;cursor=0;selected=selectionKey();
+            if(data.members) data.members.forEach(function(entry){
+                keys.push({obj:entry.object,path:entry.trail,value:sample(entry.object)});
+            });
+            dirty=false;
+        }
+        function changed(){
+            same();
+            if(dirty) return 2;
+            if(size!==model.Count) return 2;
+            var deadline=Date.now()+9;
+            for(var k=0;k<Math.min(18,keys.length) && (!k || Date.now()<deadline);k++){
+                var t=keys[cursor];cursor=(cursor+1)%keys.length;
+                if((t.path && currentMember(model,t.path)!==t.obj) || t.value!==sample(t.obj)){
+                    dirty=true;
+                    return 2;
+                }
+            }
+            return selected===selectionKey()?0:1;
+        }
+        return {id:id,same:same,remember:remember,changed:changed,invalidate:function(){dirty=true;}};
+    }
+    function sceneSession(data,payload,guard){
+        var focus=null, invalid=false, detached=false;
+        function annotate(view){
+            view.rows.forEach(function(r){r.identity=stampRow(data.byKey.get(r.key),guard.id);});
+            view.document=guard.id;
+        }
+        function bind(){
+            guard.remember(data);
+            annotate(payload);
+        }
+        function sync(clear,profileName){
+            guard.same();
+            if(focus && selectionKey()===focus.after) restoreSelection(focus.before);
+            focus=null;
+            var fresh=inventory(), view=gridData(fresh);
+            if(!fresh.byKey) fresh.byKey=new Map();
+            var changed=[];
+            // Rows may split or merge after a selection change. Migrate only
+            // intact groups whose native parents and definition handles still agree.
+            fresh.rows.forEach(function(r){
+                var old=data.byKey.get(r.key);
+                if(!old) return;
+                r.sources.forEach(function(src,key){
+                    var prior=old.sources.get(key);
+                    if(!prior || prior.fast!==src.fast || prior.old!==src.old) changed.push(r.key);
+                });
+                r.ops.forEach(function(o){
+                    var uid=String(o.panel.uid), a=data.members.get(uid), b=fresh.members.get(uid);
+                    if(!a || !b || a.object!==b.object) changed.push(r.key);
+                });
+            });
+            guard.remember(fresh);
+            data=fresh;payload=view;
+            annotate(view);
+            var active=profiles.findIndex(function(p){return p.name===profileName;});
+            view.profile=active<0?0:active;
+            invalid=false;
+            return {inventory:view,conflicts:changed,clear:!!clear,missingProfile:active<0};
+        }
+        function restoreSelection(ids){
+            var targets=JSON.parse(ids).map(function(uid){return data.members.get(uid);});
+            if(targets.some(function(t){return !t || (t.trail && currentMember(Model,t.trail)!==t.object);})) throw Error('Selec\u021bie expirat\u0103.');
+            Model.UnSelectAll();
+            targets.forEach(function(t){t.object.Selected=true;});
+        }
+        function handle(req){
+            var result, committed=false;
+            if(detached)return {blocked:true,message:'Comanda BAZIS nu mai este activ\u0103.'};
+            try {
+                guard.same();
+                if(req.action==='sync') return sync(false,req.name);
+                if(invalid || guard.changed()) throw Error('Scena sau selec\u021bia s-a schimbat. Sincroniza\u021bi editorul.');
+                if(req.action==='highlight'){
+                    var row=data.byKey.get(req.key);
+                    if(!row) throw Error('R\u00e2nd expirat.');
+                    var ids=new Set(row.ops.map(function(o){return String(o.panel.uid);}));
+                    var before=selectionKey();
+                    ids.forEach(function(uid){
+                        var e=data.members.get(uid);
+                        if(!e || !e.visible || (e.trail && currentMember(Model,e.trail)!==e.object) || String(e.object.UID)!==uid) throw Error('Panou neconfirmat.');
+                    });
+                    focus={before:before};
+                    try {restoreSelection(JSON.stringify(Array.from(ids)));focus.after=selectionKey();}
+                    catch(ex){restoreSelection(before);focus=null;throw ex;}
+                    return {message:'Panouri selectate \u00een BAZIS: '+ids.size+'. Sincroniza\u021bi pentru a analiza selec\u021bia.'};
+                }
+                if(req.action!=='apply' || req.name!==profiles[req.data.profile].name) throw Error('Profil sau opera\u021bie expirat\u0103.');
+                var plan=reviewReply(data,payload,req.data);
+                if(!plan) return {message:'Aplicare anulat\u0103. Edit\u0103rile sunt p\u0103strate.'};
+                if(!plan.length) return {message:'Nicio valoare nominal\u0103 de modificat.'};
+                guard.same();
+                if(guard.changed()) throw Error('Scena s-a schimbat. Sincroniza\u021bi.');
+                confirmScope(data,plan);
+                guard.same();
+                if(detached) throw Error('Comanda a fost oprit\u0103. Nimic de aplicat.');
+                NewPanel(plan);
+                committed=true;
+                result=sync(true,req.name);
+                result.message='Aplicat. '+plan.length+' defini\u021bii actualizate.';
+                return result;
+            } catch(error) {
+                invalid=true;
+                return {blocked:true,clear:committed,message:(committed?'Salvat. Recitire nereu\u0219it\u0103. ':'')+String(error.message || error).slice(0,440)};
+            }
+        }
+        bind();
+        return {handle:handle,detach:function(){detached=true;},lookup:function(){return data.byKey;},payload:function(){return payload;},
+            status:function(){if(invalid)return 2;try{return guard.changed();}catch(e){return 2;}}};
+    }
+
     function run() {
         var ended=false, pending=null, release=null;
         function stop() {
@@ -2296,30 +2985,26 @@ if([IO.Directory]::Exists($job)){
             var data;
             try {data=inventory();}
             catch(problem){if(!profileIssue) throw problem; data={rows:[],byKey:new Map()};profileIssue+=' / '+problem.message;}
-            if (!data.rows.length && !profileIssue) {
-                alert('Nu s-au g\u0103sit g\u0103uri \u00een panourile vizibile din domeniul ales.');
-                finish(false);
-                return;
-            }
             var payload=gridData(data);
+            if(!data.byKey) data.byKey=new Map();
+            var session=sceneSession(data,payload,monitor(model));
+            // Get3DObject reads the object under the cursor during a native Click.
+            // Do not install any keyboard hooks or intercept camera motion.
+            if(typeof Action.Get3DObject==='function' && typeof Model.UnSelectAll==='function'){
+                Action.OnClick=function(){
+                    if(ended || Model!==model)return;
+                    try{
+                        var hit=Action.Get3DObject();
+                        if(hit && hit.UID!=null && hit.Visible!==false) hit.Selected=!hit.Selected;
+                    }catch(_){}
+                };
+            }
             function open() {
                 release=dialog(payload,function(error,reply) {
                     release=null;
                     if (ended) return;
-                    if (error || !reply) {finish(true,error);return;}
-                    schedule(function () {
-                        if (Model!==model || Action.ModelFilename!==filename || Model.Count!==count || Model.SelectionCount!==selected) {
-                            throw Error('Modelul sau selec\u021bia s-a schimbat. Redeschide editorul.');
-                        }
-                        var plan=reviewReply(data,payload,reply);
-                        if (ended) return;
-                        if (!plan) {schedule(open);return;}
-                        confirmScope(data,plan);
-                        if (ended) return;
-                        NewPanel(plan);
-                        finish(false);
-                    });
-                },data.byKey);
+                    finish(!!error,error);
+                },data.byKey,session);
             }
             open();
         }
@@ -2328,7 +3013,7 @@ if([IO.Directory]::Exists($job)){
                 typeof Action.Finish!=='function' || typeof setTimeout!=='function' || typeof clearTimeout!=='function') {
                 throw Error('Acest BAZIS nu expune ciclul asincron necesar editorului.');
             }
-            Action.OnFinish=stop;
+            Action.OnFinish=function(){if(!ended && release){var detach=release;release=null;ended=true;detach(true);}else stop();};
             Action.Continue();
             schedule(start);
         } catch (error) {finish(true,error);}
