@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.6 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.7 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -20,23 +20,27 @@
             .replace(/[\u015f\u0219]/g,'s').replace(/[\u0163\u021b]/g,'t').replace(/[\r\n\t]+/g,' ').trim();
     }
     function materialFamily(name) {
-        var s = normalized(name).split(/[,;]/)[0];
-        if (/\b(pfl|hdf)\b|(^|[^\u0430-\u044f])\u0434\u0432\u043f([^\u0430-\u044f]|$)/.test(s)) return 'PFL';
-        if (/\b(pal|mdf|mfc|chipboard|particleboard)\b|(^|[^\u0430-\u044f])(\u043b?\u0434\u0441\u043f|\u043c\u0434\u0444)([^\u0430-\u044f]|$)/.test(s)) return 'PAL/MDF';
+        var s = normalized(name);
+        if (/\b(pal|mdf|mfc|pfl|hdf)\b.*\b(pfl|hdf)\b|\b(pfl|hdf)\b.*\b(pal|mdf|mfc)\b/.test(s)) return '';
+        if (/\b(pfl)\b|(^|[^\u0430-\u044f])\u0434\u0432\u043f([^\u0430-\u044f]|$)/.test(s)) return 'PFL';
+        if (/\b(pal|mdf)\b|(^|[^\u0430-\u044f])(\u043b?\u0434\u0441\u043f|\u043c\u0434\u0444)([^\u0430-\u044f]|$)/.test(s)) return 'PAL/MDF';
         return '';
     }
     function cupRole(name, diameter) {
-        if (!near(diameter,35)) return false;
+        if (!near(diameter,NUMINA.cupDiameter)) return false;
         var s = normalized(name);
         if (/\b(placuta|surub|placa montaj|mounting plate)\b/.test(s)) return false;
-        if (/\b(balama\w*|hinge[s]?|cupa|topfband|zawias\w*)\b|\u043f\u0435\u0442\u043b[\u044f\u0438\u0435\u044e\u044c]/.test(s)) return true;
+        if (/\b(adaptor|accesoriu|coltar|amortizor|distantier|adapter|damper)\b/.test(s)) return null;
+        if (/\b(balama\w*|hinge[s]?|topfband|zawias\w*)\b|\u043f\u0435\u0442\u043b[\u044f\u0438\u0435\u044e\u044c]/.test(s)) return true;
         return null;
     }
     function readPanel(p) {
         var t = get(p,'Thickness'), lo = get(p,'LowZ'), hi = get(p,'HighZ');
-        var mat = String(get(p,'MaterialName') || '').trim();
+        var mat = String(get(p,'MaterialName') || '').trim(), cutCount=get(get(p,'Cuts'),'Count');
         return {uid:p.UID, name:String(p.Name || ''), mat:mat, family:materialFamily(mat),
-            t:t, lo:lo, hi:hi, bent:get(p,'Bent') === true};
+            cuts:cutCount==null ? undefined : cutCount>0,
+            doubled:/dubl|lipit|\u0441\u0434\u0432\u043e/.test(normalized(mat+' '+p.Name)),
+            w:get(p,'ContourWidth'),h:get(p,'ContourHeight'),t:t, lo:lo, hi:hi, bent:get(p,'Bent') === true};
     }
 
     // HoleFaceDepth and CheckHole: use the actual BAZIS drilling on the receiver.
@@ -62,6 +66,7 @@
                         op.issue = 'Verific\u0103 nivelul de intrare \u0219i straturile';
                     }
                 }
+                else op.issue='Nivelurile fetelor lipsesc';
             } else if (z <= 1e-5) op.side = 'cant';
             else op.issue = 'G\u0103urire oblic\u0103';
             if (op.mode === 1) op.type = THROUGH;
@@ -74,6 +79,7 @@
             if (old && fast && positive(old.Depth)) {
                 var start = p.ToObject(fast.ToGlobal(old.Position));
                 var axis = p.NToObject(fast.NToGlobal(old.Direction));
+                op.origin=[start.x,start.y,start.z,axis.x,axis.y,axis.z];
                 var dx = entry.x-start.x, dy = entry.y-start.y, dz = entry.z-start.z;
                 var advance = dx*dir.x + dy*dir.y + dz*dir.z;
                 if (Math.hypot(axis.x-dir.x,axis.y-dir.y,axis.z-dir.z) <= 1e-5 &&
@@ -92,21 +98,113 @@
         return op;
     }
 
-    // Profile and recommendations are read-only. Limits are expressed in mm.
-    var NUMINA = {
-        name:'NUMINA', face:[5,7,8,10,15,18,20,30,35], edge:[5,8],
-        blindMin:1, edgeMax:34, smallMax:5, maxFace:{16:13,18:14},
-        cup16:12.5, cup18:13.6, standard:[16,38],
-        rules:[
-            'Fa\u021b\u0103, str\u0103punse \u0219i oarbe: \u00d85, 7, 8, 10, 15, 18, 20, 30, 35 mm.',
-            'Excep\u021bie pe fa\u021b\u0103: \u00d83 oarb\u0103, maximum 5 mm. Cant orb: \u00d85 sau 8, maximum 34 mm.',
-            'Oarbe: minimum 1 mm. Pe fa\u021b\u0103 PAL/MDF de 16 / 18 mm: maximum 13 / 14 mm.',
-            'Cup\u0103 balama \u00d835: 12,5 mm la 16 mm, 13,6 mm de la 18 mm.',
-            'La 10 mm se admit doar str\u0103pungeri pe fa\u021b\u0103. PFL 3 mm: g\u0103urire interzis\u0103.',
-            'Standard 16\u201338 mm. Excep\u021biile pentru fronturi frezate necesit\u0103 verificare.',
-            'Ad\u00e2ncimile din reguli sunt efective. \u00cen editor se modific\u0103 valoarea nominal\u0103.'
-        ], validate:validateNumina
-    };
+    // One profile snapshot per action. No fallback to a different workstation's profile.
+    function readProfile() {
+        var fs=require('fs'), path=require('path'), file=process.env.PAIC_EG_PROFILE;
+        if (!file) {
+            var root=typeof __dirname==='string' && path.isAbsolute(__dirname) && __dirname ||
+                (typeof __filename==='string' && path.isAbsolute(__filename) && path.dirname(__filename));
+            if (root) file=path.join(root,'PAIC-EG-NUMINA.json');
+        }
+        if (!file || !path.isAbsolute(file) || (path.sep==='\\' && !/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/?\.][^\\/]*[\\/][^\\/]+[\\/])/i.test(file)) || !fs.existsSync(file))
+            throw Error('Profil NUMINA lipsa. Instalati PAIC-EG-NUMINA.json langa editor sau definiti PAIC_EG_PROFILE cu calea absoluta.');
+        var stat=fs.statSync(file);
+        if (!stat.isFile() || stat.size>65536) throw Error('Profil NUMINA prea mare.');
+        var raw=fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'');
+        if (raw.length>65536) throw Error('Profil prea mare la citire.');
+        if (raw.indexOf('\ufffd')!==-1) throw Error('Profilul trebuie salvat UTF-8.');
+        // Validate JSON syntax first, then reject duplicate (even escaped) names at each level.
+        var doc=JSON.parse(raw), stack=[], tokens=/"(?:\\.|[^"\\])*"\s*:?|[{}]/g, m;
+        while ((m=tokens.exec(raw))) {
+            if (m[0]==='{') stack.push(new Set());
+            else if (m[0]==='}') stack.pop();
+            else if (/:$/.test(m[0])){
+                var k=JSON.parse(m[0].slice(0,-1)), keys=stack[stack.length-1];
+                if (!keys || keys.has(k)) throw Error('Cheie duplicata in profil: '+k);
+                keys.add(k);
+            }
+        }
+        return validateProfile(doc);
+    }
+    function validateProfile(p) {
+        function check(ok,k){if(!ok) throw Error('Profil NUMINA invalid sau incomplet: '+k);}
+        function fields(o,keys){
+            check(o && typeof o==='object' && !Array.isArray(o) &&
+                Object.keys(o).length===keys.split(' ').length && keys.split(' ').every(function(k){
+                    return Object.prototype.hasOwnProperty.call(o,k);
+                }),keys);
+        }
+        function dimension(x){
+            return positive(x) && x>EPS && Number.isSafeInteger(Math.round(x*1e5)) && Number(x.toFixed(5))===x;
+        }
+        function list(a,k,n){
+            check(Array.isArray(a) && a.length && (!n || a.length===n) && a.every(function(x,i){
+                return dimension(x) && (!i || x>a[i-1]+2*EPS);
+            }),k);
+        }
+        fields(p,'schema name revision source reference unit face edge blindMin edgeMax smallDiameter smallMax maxFace cupDiameter cup16 cup18 cupFrom cupAt standard throughOnly noFiber minPanel maxPanel trimBelow trimBlank');
+        check(p.schema===1 && p.name==='NUMINA' && p.unit==='mm' && p.reference==='PAIC-EG-01.6' &&
+            typeof p.revision==='string' && /^[A-Za-z0-9._-]{1,48}$/.test(p.revision),'schema/revision');
+        fields(p.source,'document sha256 sections');
+        fields(p.source.sections,'1 2 3 4 5 6 9');
+        check(typeof p.source.sha256==='string' && /^[a-f0-9]{64}$/i.test(p.source.sha256),'sha256');
+        if (p.revision==='01.7-1' && p.source.sha256.toUpperCase()!=='C3C136361F3EFA79D6BF45A756282DF840D1668376C94611971BF7D6841010CF')
+            throw Error('Sursa nu corespunde reviziei NUMINA 01.7-1.');
+        [p.source.document].concat(Object.keys(p.source.sections).map(function(k){return p.source.sections[k];})).forEach(function(v){
+            check(typeof v==='string' && v.trim().length && v.length<=240,'source');
+        });
+        list(p.face,'face');list(p.edge,'edge');list(p.standard,'standard',2);
+        check(p.face.length<=64 && p.edge.length<=64,'lista diametre');
+        check(p.maxFace && typeof p.maxFace==='object' && !Array.isArray(p.maxFace) &&
+            Object.keys(p.maxFace).length<=64 && ['16','18'].every(function(key){
+                return Object.prototype.hasOwnProperty.call(p.maxFace,key);
+            }),'maxFace');
+        'blindMin edgeMax smallDiameter smallMax cupDiameter cup16 cup18 cupFrom cupAt throughOnly noFiber trimBelow trimBlank'.split(' ').forEach(function(k){
+            check(dimension(p[k]),k);
+        });
+        check(p.face.indexOf(p.cupDiameter)>=0 && !p.face.some(function(v){return Math.abs(v-p.smallDiameter)<=2*EPS;}) &&
+            p.blindMin<=p.smallMax && p.blindMin<=p.edgeMax && p.cupAt+2*EPS<p.cupFrom &&
+            p.cupAt>=p.standard[0] && p.cupFrom<=p.standard[1] && p.throughOnly<p.standard[0] &&
+            p.noFiber<p.throughOnly && p.trimBelow<p.trimBlank,'intervale');
+        var thicknesses=Object.keys(p.maxFace).map(Number).sort(function(a,b){return a-b;});
+        list(thicknesses,'maxFace');
+        Object.keys(p.maxFace).forEach(function(k){
+            check(String(Number(k))===k && Number(k)>=p.standard[0] && Number(k)<=p.standard[1],'maxFace.'+k);
+            check(dimension(p.maxFace[k]) && p.maxFace[k]>=p.blindMin && p.maxFace[k]<Number(k),'maxFace.'+k);
+        });
+        check(p.cup16>=p.blindMin && p.cup16<p.cupAt && p.cup18>=p.blindMin && p.cup18<p.cupFrom &&
+            p.smallMax<p.throughOnly && p.smallMax<=Math.min.apply(null,thicknesses.map(function(k){return p.maxFace[k];})),'adancimi');
+        check(Array.isArray(p.maxPanel) && p.maxPanel.length===2 && p.maxPanel.every(dimension) &&
+            p.maxPanel[0]>=p.maxPanel[1] && Array.isArray(p.minPanel) && p.minPanel.length>0 && p.minPanel.length<=16,'panouri');
+        p.minPanel.forEach(function(pair){
+            check(Array.isArray(pair) && pair.length===2 && pair.every(dimension) && pair[0]>=pair[1] &&
+                pair[0]<=p.maxPanel[0] && pair[1]<=p.maxPanel[1],'minPanel');
+        });
+        check(p.maxPanel[1]>=p.trimBelow && p.standard[0]>p.throughOnly+2*EPS &&
+            p.cupAt+2*EPS<p.cupFrom && p.noFiber+2*EPS<p.throughOnly,'intervale suport');
+        p.rules=[
+            p.name+' / '+p.revision+' / '+p.source.document+' / mm',
+            'Fa\u021b\u0103: '+p.face.map(mm).join('; ')+'. Excep\u021bie oarb\u0103: \u00d8'+p.smallDiameter+', max. '+mm(p.smallMax)+'.',
+            'Cant orb: '+p.edge.map(mm).join('; ')+', max. '+mm(p.edgeMax)+'. Minim orb: '+mm(p.blindMin)+'.',
+            'PAL/MDF: '+thicknesses.map(function(k){return mm(k)+' mm, max. '+mm(p.maxFace[k]);}).join('; ')+'.',
+            'Cupa \u00d8'+p.cupDiameter+': '+mm(p.cup16)+' la '+p.cupAt+', '+mm(p.cup18)+' de la '+p.cupFrom+'.',
+            'Standard '+p.standard.join('-')+' mm. La '+p.throughOnly+' doar strapungeri pe fata. PFL '+p.noFiber+' interzis.',
+            'Panou: '+p.minPanel.map(function(v){return v.join(' x ');}).join(' sau ')+' pana la '+p.maxPanel.join(' x ')+'.',
+            'Se verific\u0103 ad\u00e2ncimea efectiv\u0103. Edita\u021bi valoarea nominal\u0103. \u00abConform\u00bb prive\u0219te numai dimensiunile verificate.',
+            'Control tehnologic separat: '+Object.keys(p.source.sections).filter(function(k){return k!=='1';}).map(function(k){return k+'. '+p.source.sections[k];}).join('; '),
+            'ABS sub '+p.trimBelow+' mm: semifabricat '+p.trimBlank+' mm. Nu gauriti cantul retezat sau zona decupata CNC.',
+            'SHA-256 (document sursa): '+p.source.sha256
+        ];
+        p.validate=validateNumina;
+        return p;
+    }
+    var NUMINA;
+    try {NUMINA=readProfile();}
+    catch(e){
+        try {alert('PAIC-EG-01.7 / Necesit\u0103 verificare: '+String(e.message || e));}
+        finally {if (typeof Action!=='undefined' && typeof Action.Cancel==='function') Action.Cancel();}
+        return;
+    }
     var profiles = [NUMINA, {name:'F\u0103r\u0103 restric\u021bii \u2013 Editor simplu',
         rules:['Editare liber\u0103 a valorilor nominale. C\u00e2mp gol = p\u0103streaz\u0103 valoarea.',
                '\u0218terge dezactiveaz\u0103 defini\u021bia original\u0103 prin \u00d80 \u0219i ad\u00e2ncime 0.',
@@ -127,38 +225,63 @@
         var face=op.side==='fa\u021b\u0103', blind=op.mode===2, through=op.mode===1;
         var nominalFix=null, target=null, max=null, exact=null, allowed=null;
         if (op.issue) doubts.push(op.issue);
+        if (blind && positive(t) && op.side==='cant' && positive(d) && d>=t-EPS)
+            doubts.push('Confirma\u021bi dac\u0103 profilul iese prin fe\u021bele panoului.');
+        if (op.side==='cant' && op.panel.cuts===undefined) doubts.push('Decupaje CNC neconfirmate');
         if (!positive(depth) || !positive(d)) {
             return {status:REVIEW,limit:'Date neconfirmate',advice:'Verific\u0103 diametrul \u0219i ad\u00e2ncimea',notes:doubts};
         }
         if (!positive(t)) doubts.push('Grosime lips\u0103');
-        else if (near(t,3) && op.panel.family==='PFL') {
-            limits.push('PFL 3 mm \u00b7 interzis');
+        else if (near(t,profile.noFiber) && op.panel.family==='PFL') {
+            limits.push('PFL '+mm(profile.noFiber)+' mm \u00b7 interzis');
             errors.push('Elimin\u0103 g\u0103urirea pe PFL');
-        } else if (near(t,10)) {
-            limits.push('10 mm \u00b7 doar str\u0103puns\u0103 pe fa\u021b\u0103');
-            if (blind || op.side==='cant') errors.push('Doar str\u0103pungere pe fa\u021b\u0103 la 10 mm');
+        } else if (near(t,profile.throughOnly)) {
+            limits.push(''+mm(profile.throughOnly)+' mm \u00b7 doar str\u0103puns\u0103 pe fa\u021b\u0103');
+            if (blind || op.side==='cant') errors.push('Doar str\u0103pungere pe fa\u021b\u0103 la '+mm(profile.throughOnly)+' mm');
             else if (!through || !face) doubts.push('Verific\u0103 str\u0103pungerea pe fa\u021b\u0103');
         } else if (t<profile.standard[0]-EPS || t>profile.standard[1]+EPS) {
-            limits.push('Standard 16\u201338 mm');
+            limits.push('Standard '+profile.standard.join('-')+' mm');
             doubts.push('Verific\u0103 grosimea \u0219i excep\u021bia pentru front frezat');
         }
-        if (!op.panel.mat || (!op.panel.family && near(t,3))) doubts.push('Material necunoscut');
+        if (/\b(hdf|hardboard)\b/.test(normalized(op.panel.mat)) && !op.panel.family) doubts.push('Confirmati categoria suportului fibros');
+
+        if (!op.panel.mat || (!op.panel.family && near(t,profile.noFiber))) doubts.push('Material neconfirmat');
+        var w=op.panel.w,h=op.panel.h,longSide=Math.max(w,h),shortSide=Math.min(w,h);
+        if (!positive(w) || !positive(h)) doubts.push('Dimensiuni panou lips\u0103');
+        else if (longSide>profile.maxPanel[0]+EPS || shortSide>profile.maxPanel[1]+EPS ||
+                 !profile.minPanel.some(function(pair){return longSide>=pair[0]-EPS && shortSide>=pair[1]-EPS;}))
+            errors.push('Panou \u00een afara dimensiunilor admise pentru g\u0103urire');
+        if (op.side==='cant' && positive(shortSide) && shortSide<profile.trimBelow-EPS)
+            doubts.push('Verifica\u021bi cantul retezat dup\u0103 aplicarea ABS');
+        if (op.side==='cant' && op.panel.cuts) doubts.push('Verifica\u021bi intersec\u021bia cu decupajul CNC');
+        if (/\b(blat|worktop|countertop)\b|\u0441\u0442\u043e\u043b\u0435\u0448\u043d/.test(normalized(op.panel.mat+' '+op.panel.name)))
+            doubts.push('Confirma\u021bi fa\u021ba de prelucrare a blatului');
+        if (op.panel.doubled) doubts.push('Confirmati dublarea: fara gaurire la panouri cu forme sau dimensiuni diferite');
+        if (op.mode===2 && (!Number.isFinite(op.offset) || !near(op.nominal-op.offset,op.real)))
+            doubts.push('Originea nominal\u0103 sau p\u0103trunderea nu este confirmat\u0103');
+        if (blind && op.mode===2 && Number.isFinite(op.offset) && op.offset<0) doubts.push('Decalaj negativ neconfirmat');
+        if (blind && face && positive(t) && depth>=t-EPS && !op.issue)
+            doubts.push('Verifica\u021bi dac\u0103 orificiul a devenit str\u0103puns.');
+        if (op.source && !near(op.source.diameter,d)) doubts.push('Diametrul nominal difer\u0103 de cel efectiv');
+        if (face && through && op.cup===true)
+            doubts.push('Cup\u0103 de balama cu mod str\u0103puns. Confirma\u021bi geometria.');
         if (face && (blind || through)) {
             allowed=profile.face;
-            if (blind && near(d,3)) {
-                allowed=[3];
+            if (blind && near(d,profile.smallDiameter)) {
+                allowed=[profile.smallDiameter];
                 max=profile.smallMax;
             }
-            if (blind && near(d,35)) {
+            if (blind && near(d,profile.cupDiameter)) {
                 if (op.cup === true) {
-                    if (near(t,16)) exact=profile.cup16;
-                    else if (t>=18-EPS) exact=profile.cup18;
+                    if (near(t,profile.cupAt)) exact=profile.cup16;
+                    else if (t>=profile.cupFrom-EPS) exact=profile.cup18;
                     else doubts.push('Ad\u00e2ncime cup\u0103 nespecificat\u0103');
-                } else if (op.cup === null) doubts.push('Confirm\u0103 dac\u0103 este cup\u0103 de balama');
+                } else if (op.cup !== false) doubts.push('Confirm\u0103 dac\u0103 este cup\u0103 de balama');
             }
             if (blind && max===null && exact===null) {
-                if (op.panel.family==='PAL/MDF' && (near(t,16)||near(t,18))) {
-                    max=profile.maxFace[Math.round(t)];
+                var supportKey=Object.keys(profile.maxFace).find(function(k){return near(t,Number(k));});
+                if (op.panel.family==='PAL/MDF' && supportKey) {
+                    max=profile.maxFace[supportKey];
                 } else doubts.push('Maxim pe fa\u021b\u0103 nespecificat pentru acest suport');
             }
         } else if (op.side==='cant' && blind) {
@@ -171,6 +294,8 @@
                 errors.push('\u00d8 neadmis. Verific\u0103 compatibilitatea feroneriei');
             }
         }
+        if (blind && exact!==null && positive(t) && exact>=t-EPS) doubts.push('Cupa dep\u0103\u0219e\u0219te grosimea');
+        if (blind && max!==null && face && positive(t) && max>=t-EPS) doubts.push('Limita incompatibil\u0103 cu grosimea');
         if (blind) {
             limits.push(exact!==null ? 'cup\u0103 '+mm(exact) : mm(profile.blindMin)+'\u2026'+(max===null?'?':mm(max)));
             if (exact!==null && !near(depth,exact)) target=exact;
@@ -178,14 +303,19 @@
             else if (max!==null && depth>max+EPS) target=max;
             if (target!==null) {
                 notes.push('Ad\u00e2ncime efectiv\u0103 \u00een afara limitei');
-                if (!errors.length && !op.issue) {
+                if (!errors.length && !doubts.length && !op.issue && positive(op.nominal) &&
+                    Number.isFinite(op.offset) && op.offset>=0 && near(op.nominal-op.offset,op.real) &&
+                    op.source && near(op.source.diameter,d) && !(face && target>=t-EPS)) {
                     errors.push(recommendation(op,target));
-                    if (!doubts.length && Number.isFinite(op.offset) && near(op.nominal-op.offset,op.real) &&
-                        near(op.source.diameter,d) && positive(op.nominal)) nominalFix=op.offset+target;
+                    nominalFix=op.offset+target;
+                    var corrected=Number(mm(nominalFix).replace(',','.'))-op.offset;
+                    if ((exact!==null && !near(corrected,exact)) || corrected<profile.blindMin-EPS ||
+                        (max!==null && corrected>max+EPS)) nominalFix=null;
                 }
                 else errors.push('Verific\u0103 manual ad\u00e2ncimea nominal\u0103');
             }
         }
+        if (doubts.length && !limits.length) limits.push('Control manual');
         if (op.issue) limits.push('verificare geometrie');
         return {status:errors.length?FAIL:doubts.length?REVIEW:OK,limit:limits.join(' \u00b7 '),
             advice:errors.concat(doubts).join(' / '),nominalFix:nominalFix,notes:notes.concat(errors,doubts)};
@@ -199,19 +329,7 @@
     function getAt(list,i) {
         return (get(list,'Holes') || get(list,'Items') || list)[i];
     }
-    function originalIndex(fast,old) {
-        if (!old || !fast || !fast.Holes || !Number.isSafeInteger(fast.Holes.Count)) return -1;
-        var found=-1;
-        for (var j=0;j<fast.Holes.Count;j++) {
-            if (getAt(fast.Holes,j)===old) {
-                if (found!==-1) return -1;
-                found=j;
-            }
-        }
-        return found;
-    }
-    // The identity map is valid only for this native drilling pass. FurnNew
-    // still independently checks the live definition before any write.
+    // Never reuse the inventory index for the write preflight.
     function cachedIndex(context,fast,old) {
         if (!fast || !old) return -1;
         var index=context.indices.get(fast);
@@ -229,8 +347,16 @@
         return index.has(old) ? index.get(old) : -1;
     }
     function recurse(obj, inherited, visible, context) {
-        var selected=inherited || obj.Selected===true || obj.Highlighted===true;
+        if (!obj) throw Error('Obiect nativ lipsa.');
+        var selected=inherited || obj.Selected===true;
+        if (obj.Selected===true) context.anySelected=true;
+        if (obj.UID!=null) {
+            var id=String(obj.UID);
+            if (!id.trim() || context.members.has(id)) throw Error('UID duplicat in model: '+id);
+            context.members.set(id,{object:obj,selected:selected,visible:visible && obj.Visible!==false});
+        }
         visible=visible && obj.Visible!==false;
+        if (selected && obj.UID==null) throw Error('Selectie fara identificator nativ.');
         var panel=typeof objectTypeChecker!=='undefined' && typeof objectTypeChecker.ObjectIsPanel==='function' ?
             objectTypeChecker.ObjectIsPanel(obj) : get(obj,'AsPanel');
         if (panel===true || (panel && typeof panel==='object') || (typeof TFurnPanel==='function' && obj instanceof TFurnPanel) ||
@@ -238,7 +364,7 @@
             context.panels.push({obj:obj,selected:selected,visible:visible});
             return;
         }
-        if (selected && visible && obj.UID != null) context.selectedFasteners.add(obj.UID);
+
         if (obj.List) {
             var children=obj.Objects || obj;
             if (!Number.isSafeInteger(obj.Count) || obj.Count<0) throw Error('List\u0103 de componente incomplet\u0103.');
@@ -257,20 +383,29 @@
             if (!CheckHole(h,p)) throw Error('Panou receptor neconfirmat la '+panel.name);
             var index=cachedIndex(context,fast,old);
             var editable=index>=0 && fast.UID!=null && positive(old.Diameter) && Number.isFinite(old.Depth);
+            var member=fast && context.members.get(String(fast.UID));
+            if (!member || member.object!==fast || (context.definitions.has(old) && context.definitions.get(old)!==fast)) editable=false;
             var id=editable ? String(fast.UID)+'/'+index : 'unmapped/'+panel.uid+'/'+j;
             var source=context.sources.get(id);
             if (source && (source.old!==old || source.fast!==fast)) throw Error('Identitate duplicat\u0103 a g\u0103urii '+id);
             if (!source) {
                 source={id:id, fast:fast, index:index, old:old, diameter:old && old.Diameter,
-                    depth:old && old.Depth, mode:get(old,'DrillMode'), outside:false, operations:[]};
+                    depth:old && old.Depth, mode:get(old,'DrillMode'), outside:false, receivers:[],operations:[]};
                 context.sources.set(id,source);
             }
-            if (!entry.visible || (context.selection && !entry.selected &&
-                    !context.selectedFasteners.has(fast && fast.UID))) {
+            source.receivers.push([panel.uid,entry.selected,entry.visible,panel.t,panel.w,panel.h,
+                panel.mat,panel.lo,panel.hi,panel.bent,panel.cuts,panel.doubled]);
+            if (!editable) {
+                source.ambiguous=true;
+                if (old) context.definitions.set(old,null);
+            }
+            if (!entry.visible || (member && !member.visible) || (context.selection && !entry.selected &&
+                    !(member && member.selected))) {
                 source.outside=true;
                 continue;
             }
             var op=HoleFaceDepth(p,panel,h,fast,old);
+            op.entry=['Position','Direction'].map(function(field){var pt=get(h,field);return pt?[pt.x,pt.y,pt.z]:null;});
             op.source=source;
             op.index=j;
             if (!editable) op.issue='Leg\u0103tura cu defini\u021bia original\u0103 nu este unic\u0103';
@@ -301,7 +436,7 @@
     function configuration(op,source,cache) {
         var support=op.panel.family || normalized(op.panel.mat).split(/[,;]/)[0].trim();
         var conditions=[op.type,op.side,op.mode,op.diameter,op.real,op.nominal,op.offset,
-            op.panel.t,support,op.cup,op.issue,source.diameter];
+            op.panel.t,op.panel.w,op.panel.h,op.panel.cuts,op.panel.doubled,/\b(blat|worktop|countertop)\b|\u0441\u0442\u043e\u043b\u0435\u0448\u043d/.test(normalized(op.panel.mat+" "+op.panel.name)),op.panel.family || op.panel.mat,support,op.cup,op.issue,source.diameter];
         var signature=cache && JSON.stringify(conditions);
         var rule=cache && cache.get(signature);
         if (!rule) {
@@ -312,9 +447,9 @@
         // Keep feasibility, technological limits and the actual correction exact.
         // Entries and real depths are range-tested separately, never chained by rounding.
         return JSON.stringify([source.article || articleIdentity(op.name),op.type,op.side,op.mode,
-            measure(source.diameter),measure(source.depth),source.mode,measure(op.diameter),measure(op.panel.t),
-            support,op.offset===null,op.entryShift===null,Number.isFinite(op.real),rule.status,rule.limit,rule.advice,
-            op.issue,!!source.outside,!!source.special,source.index<0,source.operations.length>1]);
+            source.diameter,source.depth,source.mode,op.diameter,op.panel.t,
+            support,rule.notes,rule.nominalFix==null,op.offset===null,op.entryShift===null,Number.isFinite(op.real),rule.status,rule.limit,rule.advice,
+            op.issue,op.cup,!!source.outside,!!source.special,source.index<0 || !!source.ambiguous,source.operations.length>1]);
     }
     var TRANSFORM_NOISE_MM=0.001+1e-9;
     function fits(row,op) {
@@ -325,12 +460,23 @@
     }
     function inventory() {
         if (typeof NewHoleDrilling!=='function') throw Error('BAZIS nu expune calculul nativ NewHoleDrilling.');
-        var context={selection:Model.SelectionCount>0,panels:[],selectedFasteners:new Set(),
+        var context={selection:Model.SelectionCount>0,members:new Map(),panels:[],definitions:new Map(),
             sources:new Map(),indices:new Map(),drilling:NewHoleDrilling()};
         var roots=Model.Objects || Model;
         if (!Number.isSafeInteger(Model.Count) || Model.Count<0) throw Error('Structura modelului este incomplet\u0103.');
         for (var i=0;i<Model.Count;i++) recurse(roots[i],false,true,context);
+        if (context.selection && !context.anySelected) throw Error('Selectie activa neidentificata. Nu se extinde la model.');
         if (!context.panels.length) return {rows:[],selection:context.selection};
+        context.members.forEach(function(entry){
+            var obj=entry.object, holes=get(obj,'Holes');
+            if (!holes || !Number.isSafeInteger(holes.Count)) return;
+            var items=get(holes,'Holes') || get(holes,'Items') || holes;
+            for (var k=0;k<holes.Count;k++){
+                var def=items[k];
+                if (def) context.definitions.set(def,context.definitions.has(def)?null:obj);
+            }
+        });
+        context.panels.forEach(function(e){if(e.obj.UID==null) throw Error('Panou fara UID.');});
         // All receivers are needed to detect a definition shared outside the selection.
         context.panels.forEach(function (entry) {context.drilling.AddBody(entry.obj);});
         context.drilling.AddFasteners(Model);
@@ -338,6 +484,7 @@
         context.panels.forEach(function (entry) {OldPanel(entry,context);});
         var groups=new Map(), buckets=new Map(), rules=new Map(), names=new Map();
         context.sources.forEach(function (source) {
+            if (source.old && context.definitions.get(source.old)===null) source.ambiguous=true;
             source.operations.forEach(function (op) {
                 if (!names.has(op.name)) names.set(op.name,articleIdentity(op.name));
                 source.article=names.get(op.name);
@@ -367,7 +514,7 @@
         groups.forEach(function (row) {
             drafts.set(row.key,row.draft);
         });
-        return {rows:Array.from(groups.values()),byKey:groups,drafts:drafts,drilling:context.drilling,selection:context.selection};
+        return {rows:Array.from(groups.values()),members:context.members,byKey:groups,drafts:drafts,drilling:context.drilling,selection:context.selection};
     }
 
     // FurnNew collects requests before NewPanel writes anything. Never find a
@@ -378,11 +525,14 @@
         if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(s) || !positive(Number(s.replace(',','.')))) {
             throw Error('Introdu un num\u0103r pozitiv \u00een mm. Gol sau zero p\u0103streaz\u0103 valoarea. Folose\u0219te \u0218terge pentru dezactivare.');
         }
-        return Number(s.replace(',','.'));
+        var value=Number(s.replace(',','.'));
+        if (/[.,]\d{5}\d*[1-9]/.test(s) || value>Number.MAX_SAFE_INTEGER || !positive(value) || Number(value.toFixed(5))!==value)
+            throw Error('Precizie nereprezentabil\u0103: maximum 5 zecimale \u00een mm.');
+        return value;
     }
     function blocked(row) {
         var src=row.op.source;
-        if (src.index<0 || !src.fast || src.fast.UID==null || !positive(src.diameter) || !Number.isFinite(src.depth)) return 'Defini\u021bia original\u0103 nu a putut fi identificat\u0103 univoc.';
+        if (src.ambiguous || src.index<0 || !src.fast || src.fast.UID==null || !positive(src.diameter) || !Number.isFinite(src.depth) || src.depth<0) return 'Defini\u021bia original\u0103 nu a putut fi identificat\u0103 univoc.';
         if (src.outside) return 'Aceea\u0219i defini\u021bie afecteaz\u0103 un panou ascuns sau din afara selec\u021biei.';
         if (src.special) return 'Profil special. Verific\u0103 defini\u021bia \u00een feronerie.';
         return '';
@@ -409,37 +559,85 @@
                 if (depth!==null) old.depth=depth;
             });
         });
-        var edits=[];
+        var edits=[],liveIndex={indices:new Map()};
         plan.forEach(function (change) {
             var s=change.source;
             if (change.depth===s.depth) change.depth=null;
             if (change.diameter===s.diameter) change.diameter=null;
             if (change.depth===null && change.diameter===null) return;
-            if (String(s.fast.UID)+'/'+s.index!==s.id || originalIndex(s.fast,s.old)!==s.index || s.old.Diameter!==s.diameter || s.old.Depth!==s.depth) {
+            if (s.outside || s.special || s.ambiguous || get(s.old,'DrillMode')!==s.mode || String(s.fast.UID)+'/'+s.index!==s.id || cachedIndex(liveIndex,s.fast,s.old)!==s.index || s.old.Diameter!==s.diameter || s.old.Depth!==s.depth) {
                 throw Error('Defini\u021bia feroneriei s-a schimbat. Redeschide editorul.');
             }
             edits.push(change);
         });
         return edits;
     }
+    function confirmScope(data,edits) {
+        if (!edits.length) return;
+        var current=inventory(), live=new Map();
+        function stale(){throw Error('Selectie, geometrie sau definitie schimbata. Redeschide editorul.');}
+        if (current.selection!==data.selection || !current.members || current.members.size!==data.members.size) stale();
+        data.members.forEach(function(a,id){
+            var b=current.members.get(id);
+            if (!b || b.object!==a.object || b.selected!==a.selected || b.visible!==a.visible) stale();
+        });
+        current.rows.forEach(function(r){r.sources.forEach(function(src){live.set(src.id,src);});});
+        function witness(s){
+            return JSON.stringify([s.mode,s.diameter,s.depth,s.receivers,s.operations.map(function(o){
+                return [o.panel,o.index,o.mode,o.side,o.real,o.diameter,o.offset,o.entryShift,o.issue,o.name,o.entry,o.origin];
+            })]);
+        }
+        edits.forEach(function(edit){
+            var src=edit.source, next=live.get(src.id);
+            if (!next || next.old!==src.old || next.fast!==src.fast || next.outside || next.special ||
+                next.ambiguous || witness(next)!==witness(src)) stale();
+        });
+    }
+    function accepted(actual,expected) {
+        return Number.isFinite(actual) && Number.isFinite(expected) &&
+            (expected===0 ? actual===0 : actual>0 && Math.abs(actual-expected)<=Math.min(EPS,1e-7*Math.abs(expected)));
+    }
+
     function NewPanel(edits) {
         if (!edits.length) return;
-        Undo.Changing(Model);
-        StartEditing(Model);
-        edits.forEach(function (change) {
-            var hole=change.source.old;
-            if (change.diameter!==null) hole.Diameter=change.diameter;
-            // As in NUMINA 02, write the requested nominal value with no entry offset.
-            if (change.depth!==null) hole.Depth=change.depth;
-        });
-        edits.forEach(function (change) {
-            var s=change.source;
-            if (!near(s.old.Diameter,change.diameter===null?s.diameter:change.diameter) ||
-                !near(s.old.Depth,change.depth===null?s.depth:change.depth)) {
-                throw Error('BAZIS a respins valorile pentru '+s.fast.Name);
+        if (typeof Action==='undefined' || !Action || typeof Action.Revert!=='function' || typeof Action.Commit!=='function' ||
+            typeof StartEditing!=='function' || typeof Undo==='undefined' || !Undo || typeof Undo.Changing!=='function')
+            throw Error('BAZIS: tranzactie indisponibila. Nu s-a scris nimic.');
+        var opened=false;
+        try {
+            if (typeof Model==='undefined') throw Error('Model indisponibil.');
+            if (Undo.Changing(Model)===false) throw Error('BAZIS a refuzat inregistrarea Undo.');
+            opened=true;
+            if (StartEditing(Model)===false) throw Error('BAZIS a refuzat editarea.');
+            edits.forEach(function (change) {
+                var hole=change.source.old;
+                if (change.diameter!==null) hole.Diameter=change.diameter;
+                // As in NUMINA 02, write the requested nominal value with no entry offset.
+                if (change.depth!==null) hole.Depth=change.depth;
+            });
+            edits.forEach(function (change) {
+                var s=change.source;
+                if (!accepted(s.old.Diameter,change.diameter===null?s.diameter:change.diameter) ||
+                    !accepted(s.old.Depth,change.depth===null?s.depth:change.depth)) {
+                    throw Error('BAZIS a respins valorile pentru '+s.fast.Name);
+                }
+            });
+            if (Action.Commit()===false) throw Error('Commit refuzat de BAZIS.');
+        } catch (failure) {
+            if (opened) {
+                try {
+                    if (Action.Revert()===false) throw Error('Revert refuzat');
+                    edits.forEach(function(change){
+                        var src=change.source;
+                        if (src.old.Diameter!==src.diameter || src.old.Depth!==src.depth) throw Error('recitire diferita');
+                    });
+                } catch (rollback) {
+                    throw Error('Restaurare neconfirmat\u0103. Verifica\u021bi proiectul \u00eenainte de salvare. '+
+                        String(rollback && rollback.message || rollback)+' / '+String(failure && failure.message || failure));
+                }
             }
-        });
-        Action.Commit();
+            throw failure;
+        }
     }
 
     function title(row) {
@@ -472,6 +670,9 @@ $reply=@{kind='cancel'}
 $owner=$null
 try {
     [IO.File]::WriteAllText($signal,$phase,$utf)
+    if($PSVersionTable.PSVersion -lt [version]'5.1'){throw 'Windows PowerShell 5.1 necesar.'}
+    if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw 'Politica locala nu permite dialogul Windows Forms.'}
+    if([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'){throw 'Windows Forms necesit\u0103 STA.'}
     $owner=[Diagnostics.Process]::GetProcessById([int]$env:PAIC_EG_HOST)
     if($owner.HasExited){throw 'Procesul gazd\u0103 a fost \u00eenchis.'}
     Add-Type -AssemblyName System.Windows.Forms
@@ -488,6 +689,7 @@ try {
     [IO.File]::WriteAllText($signal,$phase,$utf)
 $form=[Windows.Forms.Form]::new()
 $form.Text='PAIC \u2013 Editor g\u0103uri'
+$form.Text+='  01.7 / '+$payload.revision
 $form.StartPosition='Manual'
 $form.ShowInTaskbar=$true
 $form.Font=[Drawing.Font]::new('Segoe UI',9)
@@ -625,7 +827,7 @@ function isEdited($r) {
 }
 function updateSummary {
     $bad=$state.counts[0];$check=$state.counts[1]
-    $summary.Text=$payload.scope+'   \u00b7   '+$totalCount+' g\u0103uriri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$state.stats+'   \u00b7   '+$state.edits+' editate'
+    $summary.Text='Estimare dimensional\u0103 / '+$payload.scope+'   \u00b7   '+$totalCount+' g\u0103uriri   \u00b7   '+$bad+' neconforme   \u00b7   '+$check+' de verificat   \u00b7   '+$state.stats+'   \u00b7   '+$state.edits+' editate'
 }
 # Estimates travel over the existing local session. Only changed definitions
 # and their other receiving rows participate. Stale replies cannot win.
@@ -1022,6 +1224,10 @@ $apply.add_Click({
         if(!$remove -and !$d -and !$z){continue}
         if(!$remove){
             foreach($n in $d,$z){
+                if($n -and ($n.Length -gt 64 -or $n -match '[.,][0-9]{5}[0-9]*[1-9]')){
+                    [void][Windows.Forms.MessageBox]::Show($form,'Precizie nereprezentabil\u0103. Maximum 5 zecimale \u00een mm.','Verific\u0103 valoarea')
+                    return
+                }
                 if($n -and $n -notmatch '^(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$'){
                     [void][Windows.Forms.MessageBox]::Show($form,($r.cells[0].Split([char]10)[0]+' \u2013 introdu valori numerice nenegative \u00een mm: '+$n),'Verific\u0103 valoarea')
                     return
@@ -1096,6 +1302,7 @@ if([IO.Directory]::Exists($job)){
             row.ops.map(function(x){
                 var src=x.source;
                 return [x.panel.name+' ['+x.panel.uid+']',src.id,x.panel.mat,mm(x.panel.t)+' mm',
+                    'panou '+mm(x.panel.w)+' x '+mm(x.panel.h)+' mm',
                     'mod '+x.mode,src.special?'profil special':src.outside?'selec\u021bie par\u021bial\u0103':'',
                     'p\u0103trundere '+mm(x.real)+' mm',x.entryShift===null?'origine incert\u0103':'decalaj '+mm(x.entryShift)+' mm',x.issue
                 ].filter(Boolean).join(' \u00b7 ');
@@ -1109,7 +1316,7 @@ if([IO.Directory]::Exists($job)){
         for (var i=0;i<row.ops.length;i++) {
             var op=row.ops[i], src=op.source, edit=updates && updates.get(src.id);
             var result=op.numina || validateNumina(op);
-            if (src.operations.length!==1 || !Number.isFinite(op.offset) ||
+            if (src.operations.length!==1 || !Number.isFinite(op.offset) || op.offset<0 ||
                 !near(op.nominal-op.offset,op.real) || !positive(result.nominalFix) ||
                 (edit && (edit.remove || edit.diameter!==null)) ||
                 !near(src.diameter,op.diameter) || !near(src.depth,op.nominal)) return '';
@@ -1139,12 +1346,14 @@ if([IO.Directory]::Exists($job)){
                     }
                     var real=op.real;
                     if (dep!==src.depth) {
+                        if (dep>src.depth && op.side==='cant') return uncertain('Confirmati capatul gaurii si panourile invecinate.');
                         if (op.mode!==2 || !Number.isFinite(op.offset) || !near(src.depth-op.offset,op.real))
                             return uncertain('P\u0103trundere efectiv\u0103 incert\u0103.');
                         real=dep-op.offset;
                         if (!positive(real) || (op.type===FACE && (!positive(op.panel.t) || real>=op.panel.t-EPS)))
                             return uncertain('Verific\u0103 intrarea sau str\u0103pungerea panoului.');
                     }
+                    if (dia>src.diameter && op.side==='cant') return uncertain('Verificati iesirea pe fata si conturul.');
                     var proposed=Object.assign({},op,{source:{diameter:dia,depth:dep},diameter:dia,
                         nominal:dep,real:real,cup:cupRole(op.name,dia)});
                     v=validateNumina(proposed);
@@ -1218,7 +1427,7 @@ if([IO.Directory]::Exists($job)){
                     row.ops.length+' \u00b7 Detalii',row.draft.remove,row.draft.diameter,row.draft.depth]};
         });
         rows.sort(function(a,b){return a.group-b.group || a.order-b.order;});
-        return {scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,filter:0,sort:-1,descending:false,
+        return {revision:NUMINA.revision,scope:data.selection?'Selec\u021bie':'Model vizibil',groups:kinds,profile:0,filtered:false,filter:0,sort:-1,descending:false,
             profiles:profiles.map(function(p){return {name:p.name,rules:p.rules};}),
             headers:['Feronerie / suport','\u00d8 actual','Ad. actual\u0103','Limite profil','Stare','Recomandare',
                      'Cant.','\u0218terge','\u00d8 nou','Ad. nou\u0103'],rows:rows};
@@ -1227,9 +1436,16 @@ if([IO.Directory]::Exists($job)){
     // and its local data files. No native object is passed to the dialog.
     function dialog(payload,done,lookup) {
         var cp=require('child_process'), fs=require('fs'), path=require('path');
-        var exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+        if (!process.env.SystemRoot && !process.env.WINDIR) throw Error('Director Windows neconfirmat.');
+        var exe=path.join(process.env.SystemRoot || process.env.WINDIR || '','System32','WindowsPowerShell','v1.0','powershell.exe');
+        if (process.platform!=='win32' || !/^[a-z]:[\\/]/i.test(exe) || !fs.existsSync(exe))
+            throw Error('Windows PowerShell 5.1 cu Windows Forms indisponibil. Verificati SystemRoot si politica aplicatiilor.');
+        if (gridProgram.length+exe.length>32600) throw Error('Comanda Windows depaseste limita gazdei.');
         var base=process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Temp') : require('os').tmpdir();
-        if (!/^[a-z]:[\\/]/i.test(base)) throw Error('Editorul necesit\u0103 un director temporar local.');
+
+        try {fs.accessSync(base,fs.constants.W_OK);}
+        catch (_) {base=require('os').tmpdir();}
+        if (!/^[a-z]:[\\/]/i.test(base)) throw Error('TEMP local indisponibil.');
         var dir=fs.mkdtempSync(path.join(base,'paic-eg-'));
         var input=path.join(dir,'inventory.json'), phase=path.join(dir,'phase');
         var answer=path.join(dir,'answer.json'), part=path.join(dir,'answer.part');
@@ -1247,6 +1463,7 @@ if([IO.Directory]::Exists($job)){
         function release() {
             if (closed) return;
             closed=true;
+
             if (timer!==null) clearTimeout(timer);
             if (child && child.pid && !exited && child.exitCode==null) {
                 // Node's child handle belongs to this invocation only.
@@ -1304,7 +1521,8 @@ if([IO.Directory]::Exists($job)){
                     throw Error('Fereastra nu a confirmat afi\u0219area \u00een 30 s.');
                 } else if (ready && now>=heartbeat) {
                     heartbeat=now+1000;
-                    if (now-fs.statSync(phase).mtimeMs>20000) {
+                    var stamp=fs.statSync(phase).mtimeMs;
+                    if (!Number.isFinite(stamp) || now-stamp>20000) {
                         throw Error('Fereastra nu mai r\u0103spunde de 20 s.');
                     }
                 }
@@ -1321,7 +1539,8 @@ if([IO.Directory]::Exists($job)){
             child=cp.spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',gridProgram],
                 {cwd:path.dirname(exe),env:env,windowsHide:true,stdio:'ignore'});
             child.on('error',function(e){fault=Error('Pornire PowerShell: '+(e.code || e.message));});
-            child.once('exit',function(){exited=true;if(closed) clean();});
+            child.once('exit',function(){exited=true;});
+            child.once('close',function(){if(closed) clean();});
             child.unref();
             if (!child.pid) throw Error('PowerShell nu a pornit. Verific\u0103 disponibilitatea aplica\u021biei.');
             timer=setTimeout(poll,125);
@@ -1329,16 +1548,18 @@ if([IO.Directory]::Exists($job)){
         return release;
     }
     function reviewReply(data,payload,reply) {
-        if (!reply || !Array.isArray(reply.edits) || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean' ||
+        if (!reply || !Array.isArray(reply.edits) || reply.edits.length>data.rows.length || !Number.isSafeInteger(reply.profile) || !profiles[reply.profile] || typeof reply.filtered!=='boolean' ||
             !Number.isSafeInteger(reply.filter) || reply.filter<0 || reply.filter>4 ||
             [-1,0,1,2,4,6].indexOf(reply.sort)<0 || typeof reply.descending!=='boolean') {
             throw Error('R\u0103spuns incomplet al editorului.');
         }
+        if (reply.filtered!==(reply.filter!==0)) throw Error('Filtru inconsistent. Redeschide editorul.');
         var seen=new Set();
         reply.edits.forEach(function (edit) {
             if (!edit || !data.drafts.has(edit.key) || seen.has(edit.key) || typeof edit.remove!=='boolean' ||
-                typeof edit.diameter!=='string' || typeof edit.depth!=='string') throw Error('R\u00e2nd editat neidentificat.');
+                typeof edit.diameter!=='string' || typeof edit.depth!=='string' || edit.diameter.length>64 || edit.depth.length>64) throw Error('R\u00e2nd editat neidentificat.');
             seen.add(edit.key);
+            if (data.byKey.get(edit.key).previewLocked) throw Error('Definitie blocata in rezultatul editorului.');
             var draft=data.drafts.get(edit.key);
             draft.remove=edit.remove;
             draft.diameter=edit.diameter;
@@ -1355,7 +1576,7 @@ if([IO.Directory]::Exists($job)){
             if (!plan.length) return [];
             var removeCount=plan.filter(function(e){return e.remove;}).length;
             var shared=plan.filter(function(e){return e.source.operations.length>1;}).length;
-            if (!(removeCount || shared || reply.filtered) ||
+            if (!(removeCount || shared || reply.filtered || reply.filter!==0) ||
                 confirm('Modific\u0103ri: '+plan.length+' defini\u021bii, dintre care '+removeCount+' de \u0219ters \u0219i '+
                         shared+' comune. Se includ toate r\u00e2ndurile editate, inclusiv cele ascunse. Continui?')) return plan;
         } catch(error) {alert(String(error.message || error));}
@@ -1418,6 +1639,8 @@ if([IO.Directory]::Exists($job)){
                         var plan=reviewReply(data,payload,reply);
                         if (ended) return;
                         if (!plan) {schedule(open);return;}
+                        confirmScope(data,plan);
+                        if (ended) return;
                         NewPanel(plan);
                         finish(false);
                     });

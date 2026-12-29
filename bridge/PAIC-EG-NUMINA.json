@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "name": "NUMINA",
+  "revision": "01.7-1",
+  "source": {
+    "document": "NUMINA - BAZIS (RU), 1-6, 9",
+    "sha256": "C3C136361F3EFA79D6BF45A756282DF840D1668376C94611971BF7D6841010CF",
+    "sections": {
+      "1": "Gauri oarbe si strapunse, diametre, adancimi si cupe",
+      "2": "Cant rezultat dupa retezare ABS",
+      "3": "Grosimi, fronturi frezate si dimensiuni de prelucrare",
+      "4": "Dublare aparenta",
+      "5": "Indicarea fetei blatului",
+      "6": "Zona decupajelor CNC",
+      "9": "Feronerie, acord client, fixare, rezistenta, asamblare si simetrie"
+    }
+  },
+  "face": [
+    5,
+    7,
+    8,
+    10,
+    15,
+    18,
+    20,
+    30,
+    35
+  ],
+  "edge": [
+    5,
+    8
+  ],
+  "blindMin": 1,
+  "edgeMax": 34,
+  "smallDiameter": 3,
+  "smallMax": 5,
+  "maxFace": {
+    "16": 13,
+    "18": 14
+  },
+  "cupDiameter": 35,
+  "cup16": 12.5,
+  "cup18": 13.6,
+  "cupFrom": 18,
+  "cupAt": 16,
+  "standard": [
+    16,
+    38
+  ],
+  "throughOnly": 10,
+  "noFiber": 3,
+  "minPanel": [
+    [
+      200,
+      60
+    ],
+    [
+      300,
+      35
+    ]
+  ],
+  "maxPanel": [
+    4100,
+    1400
+  ],
+  "trimBelow": 60,
+  "trimBlank": 110,
+  "reference": "PAIC-EG-01.6",
+  "unit": "mm"
+}
