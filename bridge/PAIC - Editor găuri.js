@@ -1,4 +1,4 @@
-﻿// PAIC-EG-01.9 | PAIC - Editor gauri | BAZIS 2022
+﻿// PAIC-EG-01.10 | PAIC - Editor gauri | BAZIS 2022
 // Adaptare a editorului NUMINA 02 si a verificarii NUMINA 04.
 // NUMINA: nominal Diameter and Depth, explicit removal only. One embedded Windows grid.
 // Identitatea editabila este gaura originala (Fastener.UID, index OldHole).
@@ -304,8 +304,16 @@
             return !a[k] || !b[k] || (a[k][0]<=b[k][1]+2*EPS && b[k][0]<=a[k][1]+2*EPS);
         });
     }
+    var inheritedGroups=['face','edge','blindMin','edgeMax','small','maxFace.16','maxFace.18','cup','standard',
+        'throughOnly','noFiber','minPanel.0','minPanel.1','maxPanel','trim','cuts','top','doubled','otherThickness'];
     function validateCustom(p){
-        attributes(p,['schema','name','revision','date','source','base','rules']);
+        var keys=['schema','name','revision','date','source','base','rules'];
+        if(Object.prototype.hasOwnProperty.call(p,'omit')){
+            keys.push('omit');
+            ensure(Array.isArray(p.omit) && new Set(p.omit).size===p.omit.length &&
+                p.omit.every(function(k){return p.base && inheritedGroups.indexOf(k)>=0;}),'Alege\u021bi numai limitele mo\u0219tenite existente.');
+        }
+        attributes(p,keys);
         ensure(p.schema===2,'Versiune de profil incompatibil\u0103.');
         p.name=cleanLabel(p.name,64,'denumire');
         ensure(!/^(numina\b|fara restrictii\b|niciun profil\b)/.test(labelKey(p.name)),'Denumire protejat\u0103. Alege\u021bi o denumire proprie.');
@@ -318,6 +326,12 @@
         p.rules.forEach(function(q,i) {
             try {checkRule(q);} catch(e){throw Error('Regula '+(i+1)+': '+e.message);}
             for(var j=0;j<i;j++){
+                if(q.exception!==p.rules[j].exception && overlaps(q,p.rules[j])){
+                    var special=q.exception?q:p.rules[j], common=q.exception?p.rules[j]:q;
+                    var specific=special.hinge&&!common.hinge || special.material!=='*' && common.material==='*' ||
+                        matchFields.some(function(k){return special[k] && (!common[k] || special[k][0]>common[k][0]+EPS || special[k][1]<common[k][1]-EPS);});
+                    if(!specific) throw Error('Excep\u021bia \u0219i regula general\u0103 '+(j+1)+' / '+(i+1)+' acoper\u0103 acela\u0219i domeniu. Preciza\u021bi un material, o grosime sau un diametru mai specific.');
+                }
                 if(q.exception===p.rules[j].exception && overlaps(q,p.rules[j]))
                     throw Error('Conflict \u00eentre regulile '+(j+1)+' \u0219i '+(i+1)+'. Restr\u00e2nge\u021bi domeniul sau marca\u021bi excep\u021bia.');
             }
@@ -334,6 +348,7 @@
     }
     function customProfile(doc){
         var base=doc.base && validateProfile(snapshot(doc.base));
+        if(base)base.omit=doc.omit || [];
         var index=doc.rules.filter(function(r){return r.exception;}).concat(doc.rules.filter(function(r){return !r.exception;}));
         return {name:doc.name,doc:doc,revision:doc.revision,validate:checkOperation,
             rules:[doc.name+' / '+doc.revision+' / '+doc.date+' / '+doc.source,
@@ -564,6 +579,9 @@
         return '\u00d8'+mm(op.source.diameter)+' \u00d7 '+mm(op.offset+target)+' mm';
     }
     function validateNumina(op, profile) {
+        function enabled(key){return !profile.omit || profile.omit.indexOf(key)<0;}
+        if(profile.omit && profile.omit.length===inheritedGroups.length)
+            return manual('Nicio regul\u0103 activ\u0103 pentru aceast\u0103 g\u0103urire.');
         profile=profile || NUMINA;
         var t=op.panel.t, d=op.diameter, depth=op.real, limits=[], errors=[], doubts=[], notes=[];
         var face=op.side==='fa\u021b\u0103', blind=op.mode===2, through=op.mode===1;
@@ -571,52 +589,52 @@
         if (op.issue) doubts.push(op.issue);
         if (blind && positive(t) && op.side==='cant' && positive(d) && d>=t-EPS)
             doubts.push('Confirma\u021bi dac\u0103 profilul iese prin fe\u021bele panoului.');
-        if (op.side==='cant' && op.panel.cuts===undefined) doubts.push('Decupaje CNC neconfirmate');
+        if (enabled('cuts') && op.side==='cant' && op.panel.cuts===undefined) doubts.push('Decupaje CNC neconfirmate');
         if (!positive(depth) || !positive(d)) {
             return {status:REVIEW,limit:'Date neconfirmate',advice:'Verific\u0103 diametrul \u0219i ad\u00e2ncimea',notes:doubts};
         }
         if (!positive(t)) doubts.push('Grosime lips\u0103');
-        else if (near(t,profile.noFiber) && op.panel.family==='PFL') {
+        else if (enabled('noFiber') && near(t,profile.noFiber) && op.panel.family==='PFL') {
             limits.push('PFL '+mm(profile.noFiber)+' mm \u00b7 interzis');
             errors.push('Elimin\u0103 g\u0103urirea pe PFL');
-        } else if (near(t,profile.throughOnly)) {
+        } else if (enabled('throughOnly') && near(t,profile.throughOnly)) {
             limits.push(''+mm(profile.throughOnly)+' mm \u00b7 doar str\u0103puns\u0103 pe fa\u021b\u0103');
             if (blind || op.side==='cant') errors.push('Doar str\u0103pungere pe fa\u021b\u0103 la '+mm(profile.throughOnly)+' mm');
             else if (!through || !face) doubts.push('Verific\u0103 str\u0103pungerea pe fa\u021b\u0103');
-        } else if (t<profile.standard[0]-EPS || t>profile.standard[1]+EPS) {
+        } else if (enabled('standard') && (t<profile.standard[0]-EPS || t>profile.standard[1]+EPS)) {
             limits.push('Standard '+profile.standard.join('-')+' mm');
             doubts.push('Verific\u0103 grosimea \u0219i excep\u021bia pentru front frezat');
         }
         if (/\b(hdf|hardboard)\b/.test(normalized(op.panel.mat)) && !op.panel.family) doubts.push('Confirmati categoria suportului fibros');
 
-        if (!op.panel.mat || (!op.panel.family && near(t,profile.noFiber))) doubts.push('Material neconfirmat');
+        if (!op.panel.mat || (enabled('noFiber') && !op.panel.family && near(t,profile.noFiber))) doubts.push('Material neconfirmat');
         var w=op.panel.w,h=op.panel.h,longSide=Math.max(w,h),shortSide=Math.min(w,h);
         if (!positive(w) || !positive(h)) doubts.push('Dimensiuni panou lips\u0103');
-        else if (longSide>profile.maxPanel[0]+EPS || shortSide>profile.maxPanel[1]+EPS ||
-                 !profile.minPanel.some(function(pair){return longSide>=pair[0]-EPS && shortSide>=pair[1]-EPS;}))
+        else if ((enabled('maxPanel') && (longSide>profile.maxPanel[0]+EPS || shortSide>profile.maxPanel[1]+EPS)) ||
+                 (!profile.minPanel.every(function(pair,i){return !enabled('minPanel.'+i);}) && !profile.minPanel.some(function(pair,i){return enabled('minPanel.'+i) && longSide>=pair[0]-EPS && shortSide>=pair[1]-EPS;})))
             errors.push('Panou \u00een afara dimensiunilor admise pentru g\u0103urire');
-        if (op.side==='cant' && positive(shortSide) && shortSide<profile.trimBelow-EPS)
+        if (enabled('trim') && op.side==='cant' && positive(shortSide) && shortSide<profile.trimBelow-EPS)
             doubts.push('Verifica\u021bi cantul retezat dup\u0103 aplicarea ABS');
-        if (op.side==='cant' && op.panel.cuts) doubts.push('Verifica\u021bi intersec\u021bia cu decupajul CNC');
-        if (/\b(blat|worktop|countertop)\b|\u0441\u0442\u043e\u043b\u0435\u0448\u043d/.test(normalized(op.panel.mat+' '+op.panel.name)))
+        if (enabled('cuts') && op.side==='cant' && op.panel.cuts) doubts.push('Verifica\u021bi intersec\u021bia cu decupajul CNC');
+        if (enabled('top') && /\b(blat|worktop|countertop)\b|\u0441\u0442\u043e\u043b\u0435\u0448\u043d/.test(normalized(op.panel.mat+' '+op.panel.name)))
             doubts.push('Confirma\u021bi fa\u021ba de prelucrare a blatului');
-        if (op.panel.doubled) doubts.push('Confirmati dublarea: fara gaurire la panouri cu forme sau dimensiuni diferite');
+        if (enabled('doubled') && op.panel.doubled) doubts.push('Confirmati dublarea: fara gaurire la panouri cu forme sau dimensiuni diferite');
         if (op.mode===2 && (!Number.isFinite(op.offset) || !near(op.nominal-op.offset,op.real)))
             doubts.push('Originea nominal\u0103 sau p\u0103trunderea nu este confirmat\u0103');
         if (blind && op.mode===2 && Number.isFinite(op.offset) && op.offset<0) doubts.push('Decalaj negativ neconfirmat');
         if (blind && face && positive(t) && depth>=t-EPS && !op.issue)
             doubts.push('Verifica\u021bi dac\u0103 orificiul a devenit str\u0103puns.');
         if (op.source && !near(op.source.diameter,d)) doubts.push('Diametrul nominal difer\u0103 de cel efectiv');
-        if (face && through && op.cup===true)
+        if (enabled('cup') && face && through && op.cup===true)
             doubts.push('Cup\u0103 de balama cu mod str\u0103puns. Confirma\u021bi geometria.');
         if (face && (blind || through)) {
-            allowed=profile.face;
-            if (blind && near(d,profile.smallDiameter)) {
-                allowed=[profile.smallDiameter];
+            if(enabled('face'))allowed=profile.face;else doubts.push('Lipse\u0219te lista de diametre admise pe fa\u021b\u0103');
+            if (enabled('small') && blind && near(d,profile.smallDiameter)) {
+                if(enabled('face'))allowed=[profile.smallDiameter];
                 max=profile.smallMax;
             }
-            if (blind && near(d,profile.cupDiameter)) {
-                if (op.cup === true) {
+            if (enabled('cup') && blind && near(d,profile.cupDiameter)) {
+                if (cupRole(op.name,d,profile) === true) {
                     if (near(t,profile.cupAt)) exact=profile.cup16;
                     else if (t>=profile.cupFrom-EPS) exact=profile.cup18;
                     else doubts.push('Ad\u00e2ncime cup\u0103 nespecificat\u0103');
@@ -624,13 +642,13 @@
             }
             if (blind && max===null && exact===null) {
                 var supportKey=Object.keys(profile.maxFace).find(function(k){return near(t,Number(k));});
-                if (op.panel.family==='PAL/MDF' && supportKey) {
+                if (op.panel.family==='PAL/MDF' && supportKey && enabled('maxFace.'+supportKey)) {
                     max=profile.maxFace[supportKey];
                 } else doubts.push('Maxim pe fa\u021b\u0103 nespecificat pentru acest suport');
             }
         } else if (op.side==='cant' && blind) {
-            allowed=profile.edge;
-            max=profile.edgeMax;
+            if(enabled('edge'))allowed=profile.edge;else doubts.push('Lipse\u0219te lista diametrelor admise pe cant');
+            if(enabled('edgeMax'))max=profile.edgeMax;else doubts.push('Lipse\u0219te ad\u00e2ncimea maxim\u0103 pe cant');
         } else doubts.push('Tip de opera\u021bie f\u0103r\u0103 regul\u0103 confirmat\u0103');
         if (allowed) {
             limits.push('\u00d8'+allowed.join('/'));
@@ -640,7 +658,10 @@
         }
         if (blind && exact!==null && positive(t) && exact>=t-EPS) doubts.push('Cupa dep\u0103\u0219e\u0219te grosimea');
         if (blind && max!==null && face && positive(t) && max>=t-EPS) doubts.push('Limita incompatibil\u0103 cu grosimea');
-        if (blind) {
+        if (blind && exact===null && !enabled('blindMin')) {
+            doubts.push('Nu exist\u0103 o ad\u00e2ncime minim\u0103 declarat\u0103.');
+            if(max!==null && depth>max+EPS)errors.push('Ad\u00e2ncimea dep\u0103\u0219e\u0219te maximul admis.');
+        } else if (blind) {
             limits.push(exact!==null ? 'cup\u0103 '+mm(exact) : mm(profile.blindMin)+'\u2026'+(max===null?'?':mm(max)));
             if (exact!==null && !near(depth,exact)) target=exact;
             else if (depth<profile.blindMin-EPS) target=profile.blindMin;
@@ -1030,7 +1051,7 @@ try {
     [IO.File]::WriteAllText($signal,$phase,$utf)
 $form=[Windows.Forms.Form]::new()
 $form.Text='PAIC \u2013 Editor g\u0103uri'
-$form.Text+='  01.9'
+$form.Text+='  01.10'
 $form.StartPosition='Manual'
 $form.ShowInTaskbar=$true
 $form.MinimizeBox=$true
@@ -1041,7 +1062,7 @@ try {$dpi=$unit.DpiX/96.0} finally {$unit.Dispose()}
 function px($n){return [int][Math]::Round($dpi*$n)}
 $area=[Windows.Forms.Screen]::FromHandle($owner.MainWindowHandle).WorkingArea
 $form.MinimumSize=[Drawing.Size]::new([Math]::Min((px 910),$area.Width),[Math]::Min((px 365),$area.Height))
-$form.Size=[Drawing.Size]::new([Math]::Min((px 1330),$area.Width),[Math]::Min((px 755),$area.Height))
+$form.Size=[Drawing.Size]::new([Math]::Min((px 1330),$area.Width),[Math]::Min((px 845),$area.Height))
 $form.Left=$area.Left+[int](($area.Width-$form.Width)/2)
 $form.Top=$area.Top+[int](($area.Height-$form.Height)/2)
 $form.BackColor=[Drawing.Color]::FromArgb(245,247,249)
@@ -1622,7 +1643,6 @@ $watch.add_Tick({
 $form.add_Shown({
     sizeRows
     $form.WindowState='Normal'
-    $form.TopMost=$true
     $form.BringToFront()
     $form.Activate()
     $form.TopMost=$false
@@ -1636,8 +1656,8 @@ $form.add_Shown({
 $admin=@{busy=$false;loading=$false;draft=$false;dirty=$false;index=0;doc=$null}
 # The editor owns the only Apply action. Profile commands only exchange JSON.
 $settings.AutoScroll=$true
-$settings.AutoScrollMinSize=[Drawing.Size]::new((px 865),(px 443))
-$head=widget ([Windows.Forms.Panel]::new()) $settings '' 0 0 860 174
+$settings.AutoScrollMinSize=[Drawing.Size]::new((px 902),(px 525))
+$head=widget ([Windows.Forms.Panel]::new()) $settings '' 0 0 860 154
 $head.Dock='Top'
 $list=widget ([Windows.Forms.ComboBox]::new()) $head '' 8 8 220 28
 $list.DropDownStyle='DropDownList'
@@ -1659,23 +1679,68 @@ $revP=field 'Revizie' 224 105
 $dateP=field 'Data (AAAA-LL-ZZ)' 336 128
 $srcP=field 'Sursa regulilor' 471 385
 $srcP.Anchor='Top,Left,Right'
-$hintP=widget ([Windows.Forms.Label]::new()) $head 'mm \u00b7 interval: 16..38 sau 18 \u00b7 diametre: 3; 5; 8 \u00b7 material: * sau PAL, MDF etc. \u00b7 Excep\u021biile au prioritate.' 8 90 845 21
-$addP=widget ([Windows.Forms.Button]::new()) $head 'Adaug\u0103 regul\u0103' 8 114 130 29
-$removeP=widget ([Windows.Forms.Button]::new()) $head 'Elimin\u0103 regula' 141 114 125 29
-$saveP=widget ([Windows.Forms.Button]::new()) $head 'Salveaz\u0103 profilul' 270 114 138 29
-$resetP=widget ([Windows.Forms.Button]::new()) $head 'Renun\u021b\u0103 la edit\u0103ri' 412 114 148 29
-$statusP=widget ([Windows.Forms.Label]::new()) $head '' 8 147 845 24
+$hintP=widget ([Windows.Forms.Label]::new()) $head 'Unit\u0103\u021bi: mm   \u00b7   Ordine: excep\u021bii, reguli proprii, limite mo\u0219tenite. O regul\u0103 lips\u0103 necesit\u0103 verificare.' 8 89 844 21
+$hintP.Visible=$false
+$addP=widget ([Windows.Forms.Button]::new()) $head 'Adaug\u0103 regul\u0103' 8 99 130 29
+$removeP=widget ([Windows.Forms.Button]::new()) $head 'Elimin\u0103 regula' 141 99 125 29
+$saveP=widget ([Windows.Forms.Button]::new()) $head 'Salveaz\u0103 profilul' 270 99 138 29
+$resetP=widget ([Windows.Forms.Button]::new()) $head 'Renun\u021b\u0103 la edit\u0103ri' 412 99 148 29
+$statusP=widget ([Windows.Forms.Label]::new()) $head '' 8 129 845 22
 $statusP.Anchor='Top,Left,Right'
 $statusP.AutoEllipsis=$true
 $statusP.ForeColor=[Drawing.Color]::DarkBlue
-$pages=widget ([Windows.Forms.TabControl]::new()) $settings '' 0 0 860 260
-$pages.Dock='Fill'
-$pages.BringToFront()
-$mainP=[Windows.Forms.TabPage]::new('Reguli proprii')
-$baseP=[Windows.Forms.TabPage]::new('Limite mo\u0219tenite')
+# A single tree drives the contextual pane. Row tags remain the schema-2 records.
+$workspaceP=widget ([Windows.Forms.SplitContainer]::new()) $settings '' 0 0 1150 445
+$workspaceP.Dock='Fill'
+$workspaceP.BringToFront()
+$workspaceP.FixedPanel='Panel1'
+$workspaceP.SplitterWidth=px 6
+$workspaceP.Panel1MinSize=px 205
+$workspaceP.SplitterDistance=px 282
+$workspaceP.Panel2MinSize=px 510
+$workspaceP.Panel1.BackColor=$workspaceP.Panel2.BackColor=[Drawing.Color]::White
+$treeP=widget ([Windows.Forms.TreeView]::new()) $workspaceP.Panel1 '' 0 0 270 390
+$treeP.Dock='Fill'
+$treeP.HideSelection=$false
+$treeP.FullRowSelect=$true
+$treeP.ShowLines=$false
+$treeP.ShowNodeToolTips=$true
+$treeP.ItemHeight=px 29
+$treeP.ShowPlusMinus=$true
+$treeP.BackColor=[Drawing.Color]::FromArgb(251,252,254)
+$treeP.ForeColor=[Drawing.Color]::FromArgb(43,63,79)
+$treeP.Indent=px 13
+$treeP.BorderStyle='None'
+$treeP.BringToFront()
+$rightP=widget ([Windows.Forms.Panel]::new()) $workspaceP.Panel2 '' 0 0 800 520
+$rightP.Dock='Fill'
+$rightP.AutoScroll=$true
+$rightP.BackColor=[Drawing.Color]::FromArgb(247,249,252)
+$rightP.AutoScrollMinSize=[Drawing.Size]::new((px 723),(px 556))
+$ruleTitle=widget ([Windows.Forms.Label]::new()) $rightP '' 15 5 691 30
+$ruleTitle.TextAlign='MiddleLeft'
+$ruleTitle.Font=$warningFontP=[Drawing.Font]::new($form.Font,[Drawing.FontStyle]::Bold)
+$bodyR=widget ([Windows.Forms.Panel]::new()) $rightP '' 0 34 725 435
+$baseView=widget ([Windows.Forms.Panel]::new()) $rightP '' 10 38 695 445
+$baseBlurb=widget ([Windows.Forms.Label]::new()) $baseView '' 7 12 676 181
+$baseBlurb.Padding=[Windows.Forms.Padding]::new((px 12))
+$baseBlurb.BackColor=[Drawing.Color]::AliceBlue
+$applyBase=widget ([Windows.Forms.Button]::new()) $baseView 'Modific\u0103 valoarea' 8 215 174 34
+$dropBase=widget ([Windows.Forms.Button]::new()) $baseView 'Elimin\u0103 din copie' 190 215 182 34
+$clarifyBase=widget ([Windows.Forms.Label]::new()) $baseView '' 7 265 673 160
+$clarifyBase.ForeColor=[Drawing.Color]::DimGray
+$baseBlurb.Font=[Drawing.Font]::new('Segoe UI',11)
+$pages=[Windows.Forms.TabControl]::new()
+$mainP=[Windows.Forms.TabPage]::new('Reguli')
+$baseP=[Windows.Forms.TabPage]::new('Limite')
 $pages.TabPages.Add($mainP)
+$admin.active=$null
+$admin.pending=$false
+$admin.reloading=$false
+$admin.disabled=@()
+
 $book=widget ([Windows.Forms.DataGridView]::new()) $mainP '' 0 0 850 250
-$book.Dock='Fill'
+$book.Visible=$false
 $book.AllowUserToAddRows=$false
 $book.AllowUserToDeleteRows=$false
 $book.RowHeadersWidth=px 32
@@ -1697,9 +1762,9 @@ foreach($titleP in 'Categorie','Domeniu de aplicare','Regul\u0103 \u0219i condi\
     $col.FillWeight=@(20,35,45)[$book.Columns.Count]
     [void]$book.Columns.Add($col)
 }
-$editP=widget ([Windows.Forms.Button]::new()) $head 'Modific\u0103 regula' 565 114 130 29
+$editP=widget ([Windows.Forms.Button]::new()) $head 'Modific\u0103 regula' 565 99 130 29
 $limits=widget ([Windows.Forms.DataGridView]::new()) $baseP '' 0 0 850 250
-$limits.Dock='Fill'
+$limits.Visible=$false
 $limits.AllowUserToAddRows=$limits.AllowUserToDeleteRows=$false
 [void]$limits.Columns.Add('param','Parametru (mm)')
 [void]$limits.Columns.Add('value','Valori \u00b7 separator ;')
@@ -1708,19 +1773,20 @@ $limits.Columns[0].SortMode=$limits.Columns[1].SortMode='NotSortable'
 $limits.AutoSizeColumnsMode='Fill'
 function noteP($msg){[void][Windows.Forms.MessageBox]::Show($form,[string]$msg,'Profiluri','OK','Warning')}
 function yesP($msg){return [Windows.Forms.MessageBox]::Show($form,$msg,'Profiluri','YesNo','Question','Button2') -eq 'Yes'}
-function discardP {return !$admin.dirty -or (yesP 'Abandona\u021bi modific\u0103rile nesalvate ale profilului?')}
+function discardP {return (!$admin.dirty -and !$admin.pending) -or (yesP 'Abandona\u021bi modific\u0103rile nesalvate ale profilului?')}
 function touchP {if(!$admin.loading -and !$book.ReadOnly){$admin.dirty=$true;$statusP.Text='Modific\u0103ri nesalvate'}}
 function strP($x){return [Convert]::ToString($x,[Globalization.CultureInfo]::InvariantCulture)}
 # Store native JSON in the existing row. The visible grid is only a rule index.
 function categoryP($rule){
-    if($rule.exception -or $rule.decision -ne 'Permis'){return 5}
+    if($rule.exception){return 6}
+    if($rule.decision -ne 'Permis'){return 5}
     if($rule.hinge){return 2}
     if($rule.longSide -or $rule.shortSide){return 4}
     if($rule.thickness -or ($rule.material -and $rule.material -ne '*')){return 3}
     if($rule.type -like 'Cant*'){return 1}
     return 0
 }
-$categories='G\u0103urire pe fa\u021b\u0103','G\u0103urire pe cant','Balamale','Materiale \u0219i grosimi','Dimensiuni panouri','Prelucr\u0103ri speciale \u0219i excep\u021bii'
+$categories='G\u0103urire pe fa\u021b\u0103','G\u0103urire pe cant','Balamale','Materiale \u0219i grosimi','Dimensiuni panouri','Prelucr\u0103ri speciale','Excep\u021bii tehnologice'
 function scopeP($rule){
     $values=@($rule.type)
     if($rule.hinge){$values+='cup\u0103 de balama'}
@@ -1744,6 +1810,38 @@ function summaryP($rule){
     if($rule.exception){$parts+='excep\u021bie prioritar\u0103'}
     if($rule.note){$parts+=$rule.note}
     return $parts -join ' \u00b7 '
+}
+function intervalText($v){
+    if(!$v){return 'orice'}
+    if($v[0] -eq $v[1]){return (strP $v[0])+' mm'}
+    return '\u00eentre '+(strP $v[0])+' \u0219i '+(strP $v[1])+' mm'
+}
+function ruleSentence($rule){
+    $opR=@('g\u0103urile oarbe pe fa\u021b\u0103','g\u0103urile str\u0103punse pe fa\u021b\u0103','g\u0103urile oarbe pe cant','g\u0103urile str\u0103punse pe cant')
+    $kindR=([string[]]$payload.technology.types).IndexOf([string]$rule.type)
+    $whoR=if($rule.hinge){'cupele de balama'}else{$opR[$kindR]}
+    $whenR='Pentru '+$whoR
+    if($rule.material -and $rule.material -ne '*'){$whenR+=' \u00een panouri din '+$rule.material}
+    if($rule.thickness){$whenR+=' cu grosimea de '+(intervalText $rule.thickness)}
+    if($rule.longSide){$whenR+=', cu latura lung\u0103 de '+(intervalText $rule.longSide)}
+    if($rule.shortSide){$whenR+=', cu latura scurt\u0103 de '+(intervalText $rule.shortSide)}
+    if($rule.diameter){$whenR+=', cu diametrul vizat de '+(intervalText $rule.diameter)}
+    $whenR+=', '
+    if($rule.decision -eq 'Permis'){
+        $dsR=@($rule.diameters|ForEach-Object {'\u00d8'+(strP $_)})
+        if($dsR.Count -eq 1){$whenR+='diametrul '+$dsR[0]+' este permis'}
+        else{$whenR+='sunt permise diametrele '+($dsR -join ', ')}
+        if($rule.exactDepth){$whenR+=' cu ad\u00e2ncimea exact\u0103 de '+(strP $rule.exactDepth)+' mm'}
+        elseif($rule.minDepth -and $rule.maxDepth){$whenR+=' cu ad\u00e2ncimea \u00eentre '+(strP $rule.minDepth)+' \u0219i '+(strP $rule.maxDepth)+' mm'}
+        elseif($rule.minDepth){$whenR+=' cu ad\u00e2ncimea de minimum '+(strP $rule.minDepth)+' mm'}
+        elseif($rule.maxDepth){$whenR+=' cu ad\u00e2ncimea de maximum '+(strP $rule.maxDepth)+' mm'}
+        else{$whenR+=' f\u0103r\u0103 restric\u021bie specificat\u0103 de ad\u00e2ncime'}
+        if($kindR -in 0,2 -and !$rule.exactDepth -and (!$rule.minDepth -or !$rule.maxDepth)){$whenR+='. Ad\u00e2ncimea necesit\u0103 verificare'}
+    }elseif($rule.decision -eq 'Interzis'){$whenR+='g\u0103urirea este interzis\u0103'}
+    else{$whenR+='este necesar\u0103 verificarea tehnologului'}
+    if($rule.exception){$whenR='Excep\u021bie prioritar\u0103. '+$whenR}
+    if($rule.note){$whenR+='. '+$rule.note}
+    return $whenR.TrimEnd('.')+'.'
 }
 function putRule($idx,$rule){
     $rr=$book.Rows[$idx]
@@ -1775,166 +1873,232 @@ function dimensionR($valueR,$labelR){
     if(!$n -or $n -le 0 -or $n -ne [Math]::Round($n,5)){throw ($labelR+': indica\u021bi o valoare pozitiv\u0103 cu maximum 5 zecimale.')}
     return $n
 }
-function ruleForm([int]$idx){
-    if($book.ReadOnly){return}
-    $editR=$idx -ge 0
-    $rule=if($editR){$book.Rows[$idx].Tag}else{[pscustomobject]@{type=$payload.technology.types[0];decision='Permis';material='*'}}
-    $win=[Windows.Forms.Form]::new()
+$rule=[pscustomobject]@{type=$payload.technology.types[0];decision='Permis';material='*'}
+$bottomR=widget ([Windows.Forms.Panel]::new()) $rightP '' 0 550 720 45
+$saveR=widget ([Windows.Forms.Button]::new()) $bottomR 'Confirm\u0103 regula' 404 6 172 32
+$abortR=widget ([Windows.Forms.Button]::new()) $bottomR 'Renun\u021b\u0103' 581 6 118 32
+
+[void](captionR $bodyR 'Categorie' 15 8 268)
+[void](captionR $bodyR 'Opera\u021biune' 295 8 204)
+[void](captionR $bodyR 'Decizie' 515 8 181)
+$catR=comboR $bodyR $categories (categoryP $rule) 15 32 265
+$typeR=comboR $bodyR $payload.technology.types (([string[]]$payload.technology.types).IndexOf([string]$rule.type)) 295 32 205
+$decR=comboR $bodyR $payload.technology.policies (([string[]]$payload.technology.policies).IndexOf([string]$rule.decision)) 515 32 190
+$exR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Excep\u021bie tehnologic\u0103 prioritar\u0103' 15 66 284 25
+$exR.Checked=[bool]$rule.exception
+$cupR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Doar cupa unei balamale identificate' 295 66 401 25
+$cupR.Checked=[bool]$rule.hinge
+    $cupR.Width=px 271
+    $panelR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Format panou' 573 66 137 25
+    $panelR.Checked=[bool]($rule.longSide -or $rule.shortSide)
+$matR=comboR $bodyR @('Orice','PAL','MDF','PFL','HDF') 0 15 125 149
+$matR.DropDownStyle='DropDown'
+if($rule.material -and $rule.material -ne '*'){$matR.Text=$rule.material}
+[void](captionR $bodyR 'Material' 15 98 135)
+$rangesR=@{}
+$keysR='thickness','longSide','shortSide','diameter'
+$titlesR='Grosime','Latura lung\u0103','Latura scurt\u0103','\u00d8 vizat'
+for($n=0;$n -lt 4;$n++){
+    $key=$keysR[$n];$x=175+135*$n
+    $rangeLabel=captionR $bodyR $titlesR[$n] $x 98 130
+    $pr=$rule.$key
+    $modeR=comboR $bodyR @('Orice','Exact','Interval') 0 $x 125 122
+    $loR=inputR $bodyR '' $x 158 57
+    $hiR=inputR $bodyR '' ($x+61) 158 61
+    if($pr){
+        $modeR.SelectedIndex=if($pr[0] -eq $pr[1]){1}else{2}
+        $loR.Text=strP $pr[0];$hiR.Text=strP $pr[1]
+    }
+    $rangesR[$key]=@($modeR,$loR,$hiR,$titlesR[$n],$rangeLabel)
+}
+$allowedR=captionR $bodyR '\u00d8 admise (mm) \u00b7 separa\u021bi cu ;' 15 198 263
+$diaR=inputR $bodyR (@($rule.diameters|ForEach-Object {strP $_}) -join '; ') 15 224 264
+$depthR=captionR $bodyR 'Ad\u00e2ncime efectiv\u0103 (mm)' 294 198 205
+$how=if($rule.exactDepth){4}elseif($rule.minDepth -and $rule.maxDepth){3}elseif($rule.minDepth){1}elseif($rule.maxDepth){2}else{0}
+$modeD=comboR $bodyR @('F\u0103r\u0103 limit\u0103','Minim\u0103','Maxim\u0103','Interval','Exact\u0103') $how 294 224 178
+$aR=inputR $bodyR $null 488 224 96
+$bR=inputR $bodyR $null 596 224 108
+$aR.Text=if($rule.exactDepth){strP $rule.exactDepth}elseif($rule.minDepth){strP $rule.minDepth}elseif($rule.maxDepth){strP $rule.maxDepth}else{''}
+if($how -eq 3){$bR.Text=strP $rule.maxDepth}
+[void](captionR $bodyR 'Not\u0103 tehnologic\u0103 / motivul restric\u021biei' 15 268 660)
+$noteR=widget ([Windows.Forms.TextBox]::new()) $bodyR ([string]$rule.note) 15 294 690 26
+$tipR=captionR $bodyR 'Intervalele sunt inclusive. Ad\u00e2ncimea efectiv\u0103 se m\u0103soar\u0103 \u00een material, \u00een mm.' 15 329 695
+$recap=widget ([Windows.Forms.Label]::new()) $bodyR '' 15 356 690 71
+$recap.Padding=[Windows.Forms.Padding]::new((px 10))
+$recap.BackColor=[Drawing.Color]::AliceBlue
+$recap.AutoEllipsis=$true
+$recap.add_Click({[void][Windows.Forms.MessageBox]::Show($form,$recap.Text,'Rezumat regul\u0103')})
+$recap.Cursor=[Windows.Forms.Cursors]::Hand
+$noteR.MaxLength=240
+$tipR.ForeColor=[Drawing.Color]::FromArgb(44,76,109)
+$tipR.Height=px 38
+$tipR.Top=px 321
+$bodyR.add_SizeChanged({$recap.Width=$noteR.Width=$tipR.Width=[Math]::Max((px 690),($bodyR.ClientSize.Width-(px 30)))})
+$workR=@{item=$null;silent=$true}
+function reviewR {
+    if($workR.loading){return}
+    if(!$admin.binding -and $admin.active.mode -eq 'rule' -and !$book.ReadOnly){$admin.pending=$true;touchP}
+    $workR.item=$null
+    $permit=$decR.SelectedIndex -eq 0
+    $tipR.ForeColor=[Drawing.Color]::FromArgb(44,76,109)
+    $blind=$typeR.SelectedIndex -in 0,2
+    $allowedR.Visible=$diaR.Visible=$permit
+    $modeD.Visible=$depthR.Visible=$permit
+    $cupR.Visible=$typeR.SelectedIndex -eq 0
+    $tipR.Text=if(!$permit){'Diametrul vizat restr\u00e2nge opera\u021biunile afectate. F\u0103r\u0103 un domeniu, decizia se aplic\u0103 tuturor diametrelor.'}else{'\u00d8 vizat selecteaz\u0103 g\u0103urile analizate. \u00d8 admise enumer\u0103 burghiele permise \u00een acel domeniu.'}
+    $aR.Visible=$permit -and $modeD.SelectedIndex -gt 0
+    $bR.Visible=$permit -and $modeD.SelectedIndex -eq 3
+    $cupR.Enabled=$typeR.SelectedIndex -eq 0
+    $panelR.Enabled=$catR.SelectedIndex -ne 4
+    if(!$cupR.Enabled){$cupR.Checked=$false}
+    $newRule=@{type=$typeR.Text;material=$matR.Text.Trim();decision=$decR.Text;exception=$exR.Checked;diameters=@();minDepth=$null;maxDepth=$null;exactDepth=$null;note=$noteR.Text.Trim()}
+    if(!$newRule.material -or $newRule.material -eq 'Orice'){$newRule.material='*'}
+    if($cupR.Checked){$newRule.hinge=$true}
+    foreach($key in $keysR){
+        $pair=$rangesR[$key]
+        $m=$pair[0].SelectedIndex
+        $isSide=$key -in 'longSide','shortSide'
+        $pair[4].Visible=$pair[0].Visible=!$isSide -or $panelR.Checked
+        $pair[1].Visible=$m -gt 0 -and (!$isSide -or $panelR.Checked)
+        $pair[2].Visible=$m -eq 2 -and (!$isSide -or $panelR.Checked)
+        $newRule[$key]=$null
+    }
     try{
-        $win.Font=$form.Font
-        $win.Text=if($editR){'Modific\u0103 regula'}else{'Adaug\u0103 regul\u0103'}
-        $win.StartPosition='CenterParent'
-        $win.AutoScaleMode='None'
-        $win.ClientSize=[Drawing.Size]::new((px 755),(px 587))
-        $win.MinimumSize=[Drawing.Size]::new((px 610),(px 370))
-        $win.Size=[Drawing.Size]::new([Math]::Min($win.Width,$area.Width),[Math]::Min($win.Height,$area.Height))
-        $bodyR=widget ([Windows.Forms.Panel]::new()) $win '' 0 0 755 530
-        $bodyR.Dock='Fill'
-        $bodyR.AutoScroll=$true
-        $bodyR.AutoScrollMinSize=[Drawing.Size]::new((px 722),(px 515))
-        $bottomR=widget ([Windows.Forms.Panel]::new()) $win '' 0 0 755 50
-        $bottomR.Dock='Bottom'
-        $bottomR.SendToBack()
-        $saveR=widget ([Windows.Forms.Button]::new()) $bottomR 'Confirm\u0103 regula' 0 6 155 32
-        $abortR=widget ([Windows.Forms.Button]::new()) $bottomR 'Anulare' 0 6 100 32
-        $saveR.Left=$bottomR.ClientSize.Width-(px 282)
-        $abortR.Left=$bottomR.ClientSize.Width-(px 117)
-        $saveR.Anchor=$abortR.Anchor='Top,Right'
-        $abortR.DialogResult='Cancel'
-        $win.CancelButton=$abortR
-        [void](captionR $bodyR 'Categorie' 15 8 268)
-        [void](captionR $bodyR 'Opera\u021biune' 295 8 204)
-        [void](captionR $bodyR 'Decizie' 515 8 181)
-        $catR=comboR $bodyR $categories (categoryP $rule) 15 32 265
-        $typeR=comboR $bodyR $payload.technology.types (([string[]]$payload.technology.types).IndexOf([string]$rule.type)) 295 32 205
-        $decR=comboR $bodyR $payload.technology.policies (([string[]]$payload.technology.policies).IndexOf([string]$rule.decision)) 515 32 190
-        $exR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Excep\u021bie tehnologic\u0103 prioritar\u0103' 15 66 284 25
-        $exR.Checked=[bool]$rule.exception
-        $cupR=widget ([Windows.Forms.CheckBox]::new()) $bodyR 'Doar cupa unei balamale identificate' 295 66 401 25
-        $cupR.Checked=[bool]$rule.hinge
-        $matR=comboR $bodyR @('Orice','PAL','MDF','PFL','HDF') 0 15 125 149
-        $matR.DropDownStyle='DropDown'
-        if($rule.material -and $rule.material -ne '*'){$matR.Text=$rule.material}
-        [void](captionR $bodyR 'Material' 15 98 135)
-        $rangesR=@{}
-        $keysR='thickness','longSide','shortSide','diameter'
-        $titlesR='Grosime','Latura lung\u0103','Latura scurt\u0103','\u00d8 vizat'
-        for($n=0;$n -lt 4;$n++){
-            $key=$keysR[$n];$x=175+135*$n
-            [void](captionR $bodyR $titlesR[$n] $x 98 130)
-            $pr=$rule.$key
-            $modeR=comboR $bodyR @('Orice','Exact','Interval') 0 $x 125 122
-            $loR=inputR $bodyR '' $x 158 57
-            $hiR=inputR $bodyR '' ($x+61) 158 61
-            if($pr){
-                $modeR.SelectedIndex=if($pr[0] -eq $pr[1]){1}else{2}
-                $loR.Text=strP $pr[0];$hiR.Text=strP $pr[1]
-            }
-            $rangesR[$key]=@($modeR,$loR,$hiR,$titlesR[$n])
+        foreach($key in $keysR){
+            $pair=$rangesR[$key]
+            $m=$pair[0].SelectedIndex
+            if(!$m -or (!$panelR.Checked -and $key -in 'longSide','shortSide')){continue}
+            $lo=dimensionR $pair[1].Text $pair[3]
+            $hi=if($m -eq 2){dimensionR $pair[2].Text $pair[3]}else{$lo}
+            if($lo -gt $hi){throw ($pair[3]+': minimul trebuie s\u0103 fie cel mult egal cu maximul.')}
+            $newRule[$key]=@($lo,$hi)
         }
-        $allowedR=captionR $bodyR '\u00d8 admise (mm) \u00b7 separa\u021bi cu ;' 15 198 263
-        $diaR=inputR $bodyR (@($rule.diameters|ForEach-Object {strP $_}) -join '; ') 15 224 264
-        $depthR=captionR $bodyR 'Ad\u00e2ncime efectiv\u0103 (mm)' 294 198 205
-        $how=if($rule.exactDepth){4}elseif($rule.minDepth -and $rule.maxDepth){3}elseif($rule.minDepth){1}elseif($rule.maxDepth){2}else{0}
-        $modeD=comboR $bodyR @('F\u0103r\u0103 limit\u0103','Minim\u0103','Maxim\u0103','Interval','Exact\u0103') $how 294 224 178
-        $aR=inputR $bodyR $null 488 224 96
-        $bR=inputR $bodyR $null 596 224 108
-        $aR.Text=if($rule.exactDepth){strP $rule.exactDepth}elseif($rule.minDepth){strP $rule.minDepth}elseif($rule.maxDepth){strP $rule.maxDepth}else{''}
-        if($how -eq 3){$bR.Text=strP $rule.maxDepth}
-        [void](captionR $bodyR 'Not\u0103 tehnologic\u0103 / motivul restric\u021biei' 15 268 660)
-        $noteR=widget ([Windows.Forms.TextBox]::new()) $bodyR ([string]$rule.note) 15 294 690 26
-        $tipR=captionR $bodyR 'Intervalele sunt inclusive. Ad\u00e2ncimea efectiv\u0103 se m\u0103soar\u0103 \u00een material, \u00een mm.' 15 329 695
-        $recap=widget ([Windows.Forms.Label]::new()) $bodyR '' 15 361 690 139
-        $recap.Padding=[Windows.Forms.Padding]::new((px 10))
-        $recap.BackColor=[Drawing.Color]::AliceBlue
-        $recap.AutoEllipsis=$true
-        $workR=@{item=$null;silent=$true}
-        function reviewR {
-            $workR.item=$null
-            $permit=$decR.SelectedIndex -eq 0
-            $blind=$typeR.SelectedIndex -in 0,2
-            $allowedR.Visible=$diaR.Visible=$permit
-            $modeD.Visible=$depthR.Visible=$permit
-            $aR.Visible=$permit -and $modeD.SelectedIndex -gt 0
-            $bR.Visible=$permit -and $modeD.SelectedIndex -eq 3
-            $cupR.Enabled=$typeR.SelectedIndex -eq 0
-            if(!$cupR.Enabled){$cupR.Checked=$false}
-            $newRule=@{type=$typeR.Text;material=$matR.Text.Trim();decision=$decR.Text;exception=$exR.Checked;diameters=@();minDepth=$null;maxDepth=$null;exactDepth=$null;note=$noteR.Text.Trim()}
-            if(!$newRule.material -or $newRule.material -eq 'Orice'){$newRule.material='*'}
-            if($cupR.Checked){$newRule.hinge=$true}
-            foreach($key in $keysR){
-                $pair=$rangesR[$key]
-                $m=$pair[0].SelectedIndex
-                $pair[1].Visible=$m -gt 0
-                $pair[2].Visible=$m -eq 2
-                $newRule[$key]=$null
-            }
-            try{
-                foreach($key in $keysR){
-                    $pair=$rangesR[$key]
-                    $m=$pair[0].SelectedIndex
-                    if(!$m){continue}
-                    $lo=dimensionR $pair[1].Text $pair[3]
-                    $hi=if($m -eq 2){dimensionR $pair[2].Text $pair[3]}else{$lo}
-                    if($lo -gt $hi){throw ($pair[3]+': minimul trebuie s\u0103 fie cel mult egal cu maximul.')}
-                    $newRule[$key]=@($lo,$hi)
-                }
-                if($permit){
-                    foreach($dR in $diaR.Text.Split(';')){$newRule.diameters+=(dimensionR $dR 'Diametre admise')}
-                    $modeN=$modeD.SelectedIndex
-                    if($modeN){
-                        $nR=dimensionR $aR.Text 'Ad\u00e2ncime'
-                        if($modeN -eq 4){$newRule.exactDepth=$nR}
-                        elseif($modeN -eq 2){$newRule.maxDepth=$nR}
-                        else{
-                            $newRule.minDepth=$nR
-                            if($modeN -eq 3){
-                                $newRule.maxDepth=dimensionR $bR.Text 'Ad\u00e2ncime maxim\u0103'
-                                if($nR -gt $newRule.maxDepth){throw 'Ad\u00e2ncime: minimul nu poate dep\u0103\u0219i maximul.'}
-                            }
-                        }
+        if($permit){
+            if(!$diaR.Text.Trim()){throw 'Diametre permise: completa\u021bi lista, de exemplu 5; 8; 10.'}
+            foreach($dR in $diaR.Text.Split(';')){$newRule.diameters+=(dimensionR $dR 'Diametre admise')}
+            $modeN=$modeD.SelectedIndex
+            if($modeN){
+                $nR=dimensionR $aR.Text 'Ad\u00e2ncime'
+                if($modeN -eq 4){$newRule.exactDepth=$nR}
+                elseif($modeN -eq 2){$newRule.maxDepth=$nR}
+                else{
+                    $newRule.minDepth=$nR
+                    if($modeN -eq 3){
+                        $newRule.maxDepth=dimensionR $bR.Text 'Ad\u00e2ncime maxim\u0103'
+                        if($nR -gt $newRule.maxDepth){throw 'Ad\u00e2ncime: minimul nu poate dep\u0103\u0219i maximul.'}
                     }
                 }
-                $recap.ForeColor=[Drawing.Color]::MidnightBlue
-                $recap.Text='Rezumat \u00een mm'+[Environment]::NewLine+(scopeP $newRule)+[Environment]::NewLine+(summaryP $newRule)
-                $workR.item=[pscustomobject]$newRule
-            }catch{$recap.ForeColor=[Drawing.Color]::Firebrick;$recap.Text=$_.Exception.Message}
-            $saveR.Enabled=$null -ne $workR.item
-        }
-        $catR.add_SelectedIndexChanged({
-            $typeR.Enabled=$true
-            $exR.Checked=$catR.SelectedIndex -eq 5
-            $cupR.Checked=$false
-            switch($catR.SelectedIndex){
-                0 {if($typeR.SelectedIndex -ge 2){$typeR.SelectedIndex=0}}
-                1 {if($typeR.SelectedIndex -lt 2){$typeR.SelectedIndex=2}}
-                2 {$typeR.SelectedIndex=0;$cupR.Checked=$true}
-                5 {$decR.SelectedIndex=1}
             }
-            reviewR
-        })
-        foreach($ctrlR in $typeR,$decR,$modeD){$ctrlR.add_SelectedIndexChanged({reviewR})}
-        foreach($pairR in $rangesR.Values){
-            $pairR[0].add_SelectedIndexChanged({reviewR})
-            $pairR[1].add_TextChanged({reviewR})
-            $pairR[2].add_TextChanged({reviewR})
         }
-        foreach($txtR in $diaR,$noteR,$matR,$aR,$bR){$txtR.add_TextChanged({reviewR})}
-        $cupR.add_CheckedChanged({reviewR})
-        $exR.add_CheckedChanged({reviewR})
-        $saveR.add_Click({reviewR;if($workR.item){$win.DialogResult='OK'}})
-        reviewR
-        if($win.ShowDialog($form) -eq 'OK'){
-            if(!$editR){$idx=$book.Rows.Add()}
-            putRule $idx $workR.item
-            $book.CurrentCell=$book.Rows[$idx].Cells[0]
-            $removeP.Enabled=$true
-            touchP
-        }
-    }finally{$win.Dispose()}
+        $recap.ForeColor=[Drawing.Color]::MidnightBlue
+            if($permit){
+                if($newRule.diameter){
+                    foreach($dCheck in $newRule.diameters){if($dCheck -lt $newRule.diameter[0] -or $dCheck -gt $newRule.diameter[1]){throw 'Diametre permise: toate valorile trebuie s\u0103 apar\u021bin\u0103 domeniului \u00d8 vizat. Extinde\u021bi domeniul sau folosi\u021bi Orice.'}}
+                }
+                if($blind -and $newRule.thickness -and $typeR.SelectedIndex -eq 0 -and [Math]::Max([double]$newRule.exactDepth,[double]$newRule.minDepth) -ge $newRule.thickness[0]){throw 'Ad\u00e2ncime: pentru g\u0103urire oarb\u0103 alege\u021bi o valoare mai mic\u0103 dec\u00e2t grosimea minim\u0103 a panoului.'}
+            }
+            if($newRule.longSide -and $newRule.shortSide -and $newRule.longSide[1] -lt $newRule.shortSide[0]){throw 'Dimensiuni panou: m\u0103ri\u021bi latura lung\u0103 sau reduce\u021bi latura scurt\u0103.'}
+            if($newRule.diameters.Count -gt 1){
+                $orderedD=@($newRule.diameters|Sort-Object)
+                for($pD=1;$pD -lt $orderedD.Count;$pD++){if($orderedD[$pD]-$orderedD[$pD-1] -le 0.0002){throw 'Diametre permise: elimina\u021bi valorile duplicate sau aproape identice.'}}
+            }
+            $recap.Text=ruleSentence $newRule
+        $workR.item=[pscustomobject]$newRule
+    }catch{$recap.ForeColor=[Drawing.Color]::Firebrick;$recap.Text=$_.Exception.Message}
+    $saveR.Enabled=$null -ne $workR.item
 }
-
-# The inherited profile is kept in its original schema. The key stays in Tag.
+function useCategoryR {
+    $typeR.Enabled=$true
+    $exR.Checked=$catR.SelectedIndex -eq 6
+    $cupR.Checked=$false
+    switch($catR.SelectedIndex){
+        0 {if($typeR.SelectedIndex -ge 2){$typeR.SelectedIndex=0}}
+        1 {if($typeR.SelectedIndex -lt 2){$typeR.SelectedIndex=2}}
+        2 {$typeR.SelectedIndex=0;$cupR.Checked=$true}
+        4 {$panelR.Checked=$true}
+        5 {$decR.SelectedIndex=1}
+        6 {$exR.Checked=$true}
+    }
+    reviewR
+}
+$catR.add_SelectedIndexChanged({if(!$workR.loading){useCategoryR}})
+foreach($ctrlR in $typeR,$decR,$modeD){$ctrlR.add_SelectedIndexChanged({reviewR})}
+foreach($pairR in $rangesR.Values){
+    $pairR[0].add_SelectedIndexChanged({reviewR})
+    $pairR[1].add_TextChanged({reviewR})
+    $pairR[2].add_TextChanged({reviewR})
+}
+foreach($txtR in $diaR,$noteR,$matR,$aR,$bR){$txtR.add_TextChanged({reviewR})}
+$cupR.add_CheckedChanged({reviewR})
+$panelR.add_CheckedChanged({reviewR})
+$exR.add_CheckedChanged({reviewR})
+        $admin.binding=$false
+$admin.active=$null
+$rightP.AutoScrollMinSize=[Drawing.Size]::new((px 724),(px 515))
+$rightP.BackColor=[Drawing.Color]::FromArgb(248,250,253)
+$bodyR.Anchor='Top,Left,Right'
+$ruleTitle.Anchor='Top,Left,Right'
+$bottomR.Anchor='Top,Left,Right'
+$bottomR.Top=px 466
+$bodyR.Height=px 430
+$baseView.Anchor='Top,Left,Right'
+$baseBlurb.Anchor=$clarifyBase.Anchor='Top,Left,Right'
+$saveR.Anchor=$abortR.Anchor='Top,Right'
+$bodyR.add_Resize({
+    $widthP=[Math]::Max((px 690),($bodyR.ClientSize.Width-(px 30)))
+    $noteR.Width=$recap.Width=$widthP
+})
+function ruleForm([int]$idx){
+    $admin.binding=$true
+    $workR.loading=$true
+    try{
+        $rP=if($idx -ge 0){$book.Rows[$idx].Tag}else{[pscustomobject]@{type=$payload.technology.types[0];decision='Permis';material='*'}}
+        $ruleTitle.Text=if($idx -ge 0){'Regula '+($idx+1)+'   /   '+$categories[(categoryP $rP)]}else{'Regul\u0103 nou\u0103   /   valori \u00een mm'}
+        $admin.active=@{mode='rule';index=$idx}
+        $admin.pending=$false
+        $bodyR.Visible=$bottomR.Visible=$true
+        $baseView.Visible=$false
+        $bodyR.Enabled=$saveR.Visible=$abortR.Visible=!$book.ReadOnly
+        $statusP.Text=if($book.ReadOnly){'Original protejat \u00b7 Duplica\u021bi pentru a configura o copie.'}elseif($admin.dirty){'Modific\u0103ri nesalvate'}else{'Alege\u021bi regula \u00een st\u00e2nga. Revizui\u021bi rezumatul, apoi confirma\u021bi \u0219i salva\u021bi profilul.'}
+        $catR.SelectedIndex=if($idx -lt 0 -and $treeP.SelectedNode){[int]$treeP.SelectedNode.Tag.n}else{categoryP $rP}
+        $typeR.SelectedIndex=([string[]]$payload.technology.types).IndexOf([string]$rP.type)
+        $decR.SelectedIndex=([string[]]$payload.technology.policies).IndexOf([string]$rP.decision)
+        $cupR.Checked=[bool]$rP.hinge
+        $exR.Checked=[bool]$rP.exception
+        $panelR.Checked=[bool]($rP.longSide -or $rP.shortSide -or $catR.SelectedIndex -eq 4)
+        $matR.Text=if(!$rP.material -or $rP.material -eq '*'){'Orice'}else{$rP.material}
+        foreach($kR in $keysR){
+            $partsR=$rangesR[$kR]
+            $rangeL=$rP.$kR
+            $partsR[0].SelectedIndex=if(!$rangeL){0}elseif($rangeL[0] -eq $rangeL[1]){1}else{2}
+            $partsR[1].Text=if($rangeL){strP $rangeL[0]}else{''}
+            $partsR[2].Text=if($rangeL){strP $rangeL[1]}else{''}
+        }
+        $diaR.Text=(@($rP.diameters|ForEach-Object {strP $_}) -join '; ')
+        $modeD.SelectedIndex=if($rP.exactDepth){4}elseif($rP.minDepth -and $rP.maxDepth){3}elseif($rP.minDepth){1}elseif($rP.maxDepth){2}else{0}
+        $aR.Text=if($rP.exactDepth){strP $rP.exactDepth}elseif($rP.minDepth){strP $rP.minDepth}elseif($rP.maxDepth){strP $rP.maxDepth}else{''}
+        $bR.Text=if($modeD.SelectedIndex -eq 3){strP $rP.maxDepth}else{''}
+        $noteR.Text=$rP.note
+        if($idx -lt 0){useCategoryR}
+    }finally{$admin.binding=$workR.loading=$false}
+    reviewR
+    $admin.pending=$idx -lt 0
+    $removeP.Enabled=!$book.ReadOnly -and $idx -ge 0
+    $rightP.AutoScrollPosition=[Drawing.Point]::Empty
+}
+function keepRuleP {
+    if(!$admin.pending){return $true}
+    reviewR
+    if(!$workR.item){noteP $recap.Text;return $false}
+    $nP=$admin.active.index
+    if($nP -lt 0){$nP=$book.Rows.Add()}
+    putRule $nP $workR.item
+    touchP
+    rebuildP ('r'+$nP)
+    return $true
+}
+$saveR.add_Click({[void](keepRuleP)})
+$abortR.add_Click({$admin.pending=$false;inspectP $treeP.SelectedNode})
 $limits.ReadOnly=$true
 $limits.EditMode='EditProgrammatically'
 $limits.SelectionMode='FullRowSelect'
@@ -1993,13 +2157,156 @@ function baseEditP([int]$indexP){
     }finally{$windowL.Dispose()}
 }
 $limits.add_CellDoubleClick({param($sender,$eventArgs);baseEditP $eventArgs.RowIndex})
-function switchRuleP{
-    $baseActive=$pages.SelectedTab -eq $baseP
-    $editP.Enabled=!$book.ReadOnly -and $(if($baseActive){$limits.Rows.Count -gt 0}else{$book.Rows.Count -gt 0})
-    $addP.Enabled=!$book.ReadOnly -and !$baseActive
-    $removeP.Enabled=!$book.ReadOnly -and !$baseActive -and $book.Rows.Count -gt 0
+function groupBaseP($k){
+    if($k -like 'cup*'){return 2}
+    if($k -like '*Panel*'){return 4}
+    if($k -in 'edge','edgeMax'){return 1}
+    if($k -eq 'blindMin' -or $k -like 'trim*' -or $k -eq 'cuts'){return 5}
+    if($k -in 'face','small'){return 0}
+    return 3
 }
-$pages.add_SelectedIndexChanged({switchRuleP})
+function panelTextP($k,$valP){
+    $itemsL=@($valP -split ';'|ForEach-Object {$_.Trim().Replace('.',',')})
+    switch($k){
+        'throughOnly' {return 'Panou de '+$itemsL[0]+' mm \u2014 doar g\u0103urire str\u0103puns\u0103 pe fa\u021b\u0103'}
+        'noFiber' {return 'G\u0103urire interzis\u0103 \u00een PFL de '+$itemsL[0]+' mm'}
+        'face' {return 'Pe fa\u021b\u0103 se admit diametrele \u00d8'+($itemsL -join ', \u00d8')+' mm.'}
+        'edge' {return 'Pe cant se admit diametrele \u00d8'+($itemsL -join ', \u00d8')+' mm.'}
+        'standard' {return 'Grosimi standard de panou \u00eentre '+$itemsL[0]+' \u0219i '+$itemsL[1]+' mm. Excep\u021biile se verific\u0103 separat.'}
+        'minPanel' {return 'Format minim admis: '+($itemsL -join ' \u00d7 ')+' mm. Este suficient\u0103 una dintre alternativele active.'}
+        'maxPanel' {return 'Dimensiuni maxime ale panoului: '+($itemsL -join ' \u00d7 ')+' mm.'}
+
+        'blindMin' {return 'G\u0103urile oarbe trebuie s\u0103 aib\u0103 o ad\u00e2ncime de cel pu\u021bin '+$itemsL[0]+' mm.'}
+        'edgeMax' {return 'G\u0103urire oarb\u0103 pe cant \u2014 ad\u00e2ncime de maximum '+$itemsL[0]+' mm.'}
+    }
+    return ''
+}
+function collectBaseP($groupKey){
+    return @($limits.Rows|Where-Object {$_.Tag -in $admin.parts[$groupKey]})
+}
+function inheritedText($key){
+    $partsL=@(collectBaseP $key)
+    if(!$partsL.Count){return ''}
+    $textL=panelTextP ($key.Split('.')[0]) ([string]$partsL[0].Cells[1].Value)
+    if($key -like 'maxFace.*'){$textL='G\u0103uri oarbe pe fa\u021b\u0103 \u00een PAL/MDF de '+$key.Split('.')[1]+' mm \u2014 ad\u00e2ncime maxim\u0103 '+$partsL[0].Cells[1].Value+' mm.'}
+    if($key -eq 'small'){$textL='G\u0103uri oarbe pe fa\u021b\u0103 de \u00d8'+$partsL[0].Cells[1].Value+' mm \u2014 ad\u00e2ncime maxim\u0103 '+$partsL[1].Cells[1].Value+' mm.'}
+    if($key -eq 'cup'){$textL='Cup\u0103 de balama \u00d8'+$partsL[0].Cells[1].Value+' mm: la grosimea de '+$partsL[4].Cells[1].Value+' mm ad\u00e2ncimea este '+$partsL[1].Cells[1].Value+' mm, iar de la '+$partsL[3].Cells[1].Value+' mm este '+$partsL[2].Cells[1].Value+' mm.'}
+    if($key -eq 'trim'){$textL='Pentru retezarea cantului sub '+$partsL[0].Cells[1].Value+' mm, semifabricatul are '+$partsL[1].Cells[1].Value+' mm. Verifica\u021bi cantul prelucrat.'}
+    return $textL
+}
+function inspectP($nodeP){
+    if(!$nodeP -or $admin.loading){return}
+    $tagP=$nodeP.Tag
+    $admin.active=$tagP
+    $admin.pending=$false
+    $isRule=$tagP.mode -eq 'rule'
+    $isBase=$tagP.mode -eq 'base'
+    $bodyR.Visible=$isRule
+    $baseView.Visible=!$isRule
+    $rightP.AutoScrollPosition=[Drawing.Point]::Empty
+    $removeP.Enabled=$isRule -and !$book.ReadOnly
+    $addP.Enabled=!$book.ReadOnly
+    $applyBase.Visible=$dropBase.Visible=$isBase -and !$book.ReadOnly
+    $editP.Visible=$false
+    $bottomR.Visible=$isRule
+    $ruleTitle.Text=if($isBase){$categories[(groupBaseP $tagP.key)]+'   /   '+$(if($tagP.key -in $admin.disabled){'Eliminat\u0103'}elseif($book.ReadOnly){'Profil original'}else{'Regul\u0103 mo\u0219tenit\u0103'})}else{$nodeP.Text}
+    $book.ReadOnly=$nameP.ReadOnly
+    if($isRule){
+        $book.CurrentCell=$book.Rows[$tagP.index].Cells[0]
+        ruleForm $tagP.index
+        return
+    }
+    if($isBase){
+        $keyP=$tagP.key
+        $textP=inheritedText $keyP
+        $baseBlurb.Text=$textP
+        $offP=$keyP -in $admin.disabled
+        $dropBase.Text=if($offP){'Reactiveaz\u0103 regula'}else{'Elimin\u0103 din copie'}
+        $applyBase.Enabled=!$offP
+        $clarifyBase.Text=if($book.ReadOnly){'Profil protejat. Alege\u021bi Duplic\u0103 pentru a modifica limitele.'}elseif($offP){'Regul\u0103 eliminat\u0103. Valorile de referin\u021b\u0103 sunt p\u0103strate doar pentru restaurare.'}else{'Limit\u0103 mo\u0219tenit\u0103. Excep\u021biile sunt evaluate \u00eenaintea regulilor proprii, apoi se verific\u0103 limitele mo\u0219tenite. Eliminarea acestei limite se aplic\u0103 numai copiei.'}
+        $admin.group=$keyP
+        $pickBase.Items.Clear()
+        foreach($lineL in (collectBaseP $keyP)){[void]$pickBase.Items.Add($lineL.Cells[0].Value)}
+        if($pickBase.Items.Count){$pickBase.SelectedIndex=0}
+        $pickBase.Visible=$applyBase.Visible -and $pickBase.Items.Count -gt 1
+        return
+    }
+    $pickBase.Visible=$false
+    $baseBlurb.Text=if($book.ReadOnly){'Profil protejat. Selecta\u021bi o regul\u0103 pentru consultare sau duplica\u021bi profilul pentru a-l adapta.'}else{'Selecta\u021bi o regul\u0103 din st\u00e2nga sau ap\u0103sa\u021bi \u201eAdaug\u0103 regul\u0103\u201d. O regul\u0103 nou\u0103 se p\u0103streaz\u0103 \u00een profil numai dup\u0103 confirmare \u0219i salvare.'}
+    $clarifyBase.Text=if($admin.doc.base){'Acest profil are o baz\u0103 explicit\u0103. Limitele preluate sunt marcate separat.'}else{'Profil independent. G\u0103uririle f\u0103r\u0103 o regul\u0103 aplicabil\u0103 necesit\u0103 verificare.'}
+}
+function rebuildP($prefer){
+    $treeP.BeginUpdate()
+    $admin.populating=$true
+    try{
+        $treeP.Nodes.Clear()
+        $rootsP=@()
+        $desired=$firstNode=$null
+        foreach($category in $categories){
+            $branchP=$treeP.Nodes.Add($category)
+            $branchP.NodeFont=$warningFontP
+            $branchP.ForeColor=[Drawing.Color]::FromArgb(26,65,101)
+            $branchP.Tag=@{mode='category';n=$rootsP.Count}
+            $rootsP+=$branchP
+        }
+        foreach($rowP in $book.Rows){
+            $xRule=$rowP.Tag
+            $parentP=$rootsP[(categoryP $xRule)]
+            $leafP=$parentP.Nodes.Add(('R'+($rowP.Index+1)+'   '+(scopeP $xRule)))
+            $leafP.ToolTipText=ruleSentence $xRule
+            if($leafP.Text.Length -gt 38){$leafP.Text=$leafP.Text.Substring(0,35).TrimEnd()+'\u2026'}
+            $leafP.Tag=@{mode='rule';index=$rowP.Index}
+            if($prefer -eq ('r'+$rowP.Index)){$desired=$leafP}
+            if(!$firstNode){$firstNode=$leafP}
+        }
+        $admin.parts=[ordered]@{}
+        foreach($rowP in $limits.Rows){
+            $itemKey=$rowP.Tag
+            $groupP=if($itemKey -match '^cup'){'cup'}elseif($itemKey -match '^small'){'small'}elseif($itemKey -match '^trim'){'trim'}else{$itemKey}
+            $admin.parts[$groupP]+=@($itemKey)
+        }
+        foreach($groupP in $admin.parts.Keys){
+            $labelP=inheritedText $groupP
+            $prefixP=if($groupP -in $admin.disabled){'Eliminat\u0103 \u00b7 '}elseif($book.ReadOnly){''}else{'Baz\u0103 \u00b7 '}
+            $leafP=$rootsP[(groupBaseP $groupP)].Nodes.Add(($prefixP+$labelP))
+            $leafP.ToolTipText=$labelP
+            if($leafP.Text.Length -gt 38){$leafP.Text=$leafP.Text.Substring(0,35).TrimEnd()+'\u2026'}
+            $leafP.Tag=@{mode='base';key=$groupP}
+            if($groupP -in $admin.disabled){$leafP.ForeColor=[Drawing.Color]::Gray}
+            if($prefer -eq $groupP){$desired=$leafP}
+            if(!$firstNode){$firstNode=$leafP}
+        }
+        foreach($nodeX in $rootsP){$nodeX.Text+='  ('+$nodeX.Nodes.Count+')';$nodeX.Expand()}
+        if(!$desired){$desired=if($firstNode){$firstNode}else{$rootsP[0]}}
+        $treeP.SelectedNode=$desired
+        $desired.EnsureVisible()
+    }finally{$admin.populating=$false;$treeP.EndUpdate()}
+    inspectP $desired
+}
+$treeP.add_BeforeSelect({param($sender,$eventArgs)
+    if(!$admin.populating -and $admin.pending -and !(yesP 'Renun\u021ba\u021bi la modific\u0103rile regulii active?')){$eventArgs.Cancel=$true}
+})
+$treeP.add_AfterSelect({if(!$admin.populating){inspectP $treeP.SelectedNode}})
+$pickBase=comboR $baseView @('Parametru') 0 8 175 566
+$pickBase.DropDownWidth=px 610
+$pickBase.Visible=$false
+$applyBase.add_Click({
+    if($book.ReadOnly -or !$admin.group){return}
+    $groupEdit=$admin.group
+    $rowsL=@(collectBaseP $groupEdit)
+    if($pickBase.SelectedIndex -lt 0){return}
+    baseEditP $rowsL[$pickBase.SelectedIndex].Index
+    rebuildP $groupEdit
+})
+$dropBase.add_Click({
+    if($book.ReadOnly){return}
+    $codeP=$admin.group
+    if($codeP -in $admin.disabled){$admin.disabled=@($admin.disabled|Where-Object {$_ -ne $codeP})}
+    elseif(yesP 'Elimina\u021bi aceast\u0103 regul\u0103 din profilul propriu?'){ $admin.disabled+=@($codeP) }else{return}
+    touchP
+    rebuildP $codeP
+})
+
 function selectP($idx,$draft){
     $admin.loading=$true
     try{
@@ -2009,6 +2316,8 @@ function selectP($idx,$draft){
         $locked=!$admin.draft -and $idx -lt 2
         if(!$admin.draft){$draft=$payload.profiles[$idx].doc}
         $admin.doc=$draft
+        $admin.disabled=@($draft.omit|Where-Object {$_})
+        $admin.pending=$false
         $nameP.Text=$draft.name
         $revP.Text=$draft.revision
         $dateP.Text=$draft.date
@@ -2044,10 +2353,11 @@ function selectP($idx,$draft){
             if($locked){$pages.SelectedTab=$baseP}
         }else{$pages.TabPages.Remove($baseP)}
         $editP.Enabled=$removeP.Enabled=!$locked -and $book.Rows.Count -gt 0
-        switchRuleP
+        $editP.Visible=$false
         $admin.dirty=$admin.draft
         $statusP.Text=if($payload.technology.warning){$payload.technology.warning}elseif($locked){'Profil protejat. Pentru modific\u0103ri, duplica\u021bi profilul.'}elseif($admin.draft){'Profil \u00een lucru. Salva\u021bi pentru activare.'}else{$payload.technology.file}
     } finally {$admin.loading=$false}
+    rebuildP ''
 }
 function numberP($v){
     $s=([string]$v).Trim().Replace(',','.')
@@ -2056,6 +2366,7 @@ function numberP($v){
     return [double]::Parse($s,[Globalization.CultureInfo]::InvariantCulture)
 }
 function makeP {
+    if(!(keepRuleP)){throw 'Corecta\u021bi regula activ\u0103 \u0219i confirma\u021bi-o \u00eenainte de salvare.'}
     if(!$book.EndEdit() -or !$limits.EndEdit()){throw 'Corecta\u021bi celula activ\u0103 \u00eenainte de salvare.'}
     $doc=ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $admin.doc -Compress -Depth 20)
     $doc.name=$nameP.Text
@@ -2064,7 +2375,9 @@ function makeP {
     $doc.source=$srcP.Text
     $items=@()
     foreach($lineP in $book.Rows){$items+=$lineP.Tag}
+    if(!$doc.base -and !$items.Count){throw 'Profil f\u0103r\u0103 reguli. Ad\u0103uga\u021bi cel pu\u021bin o regul\u0103 sau utiliza\u021bi explicit op\u021biunea F\u0103r\u0103 restric\u021bii.'}
     $doc.rules=$items
+    if($doc.base){$doc|Add-Member -NotePropertyName omit -NotePropertyValue @($admin.disabled) -Force}
     if($doc.base){
         foreach($lineP in $limits.Rows){
             $bits=$lineP.Tag.Split('.')
@@ -2160,20 +2473,19 @@ $copyP.add_Click({
     if(!(discardP)){return}
     $clone=ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $payload.profiles[$admin.index].doc -Compress -Depth 20)
     if(!$admin.index){draftP $clone 'Copie NUMINA' $clone.source.document @()}
-    else{draftP $clone.base ('Copie '+$clone.name) $clone.source $clone.rules}
+    else{
+        draftP $clone.base ('Copie '+$clone.name) $clone.source $clone.rules
+        $admin.disabled=@($clone.omit|Where-Object {$_})
+        rebuildP ''
+    }
 })
 $resetP.add_Click({if(discardP){selectP ([Math]::Max(0,[int]$admin.index)) $null}})
-$addP.add_Click({$pages.SelectedIndex=0;ruleForm -1})
-$editP.add_Click({
-    if($pages.SelectedTab -eq $baseP -and $limits.CurrentCell){baseEditP $limits.CurrentCell.RowIndex}
-    elseif($book.CurrentCell){ruleForm $book.CurrentCell.RowIndex}
-})
-$book.add_CellDoubleClick({param($sender,$eventArgs);if($eventArgs.RowIndex -ge 0){ruleForm $eventArgs.RowIndex}})
+$addP.add_Click({if(!$admin.pending -or (yesP 'Renun\u021ba\u021bi la modific\u0103rile regulii active?')){ruleForm -1}})
 $removeP.add_Click({
-    if(!$book.ReadOnly -and $book.CurrentCell -and (yesP 'Elimina\u021bi regula selectat\u0103 din profil?')){
-        $book.Rows.RemoveAt($book.CurrentCell.RowIndex)
-        $editP.Enabled=$removeP.Enabled=$book.Rows.Count -gt 0
+    if(!$book.ReadOnly -and $admin.active.mode -eq 'rule' -and $admin.active.index -ge 0 -and (yesP 'Elimina\u021bi regula selectat\u0103?')){
+        $book.Rows.RemoveAt([int]$admin.active.index)
         touchP
+        rebuildP ''
     }
 })
 $saveP.add_Click({
@@ -2212,11 +2524,11 @@ $sync=widget ([Windows.Forms.Button]::new()) $bar 'Sincronizeaz\u0103' 650 5 140
 $footer=widget ([Windows.Forms.Panel]::new()) $form '' 0 0 860 36
 $footer.Dock='Bottom'
 $footer.SendToBack()
-$badge=widget ([Windows.Forms.Label]::new()) $footer '' 10 5 400 26
+$badge=widget ([Windows.Forms.Label]::new()) $footer '' 10 5 482 26
 $badge.TextAlign='MiddleLeft'
 $warningFont=[Drawing.Font]::new($form.Font,[Drawing.FontStyle]::Bold)
-$notice=widget ([Windows.Forms.LinkLabel]::new()) $footer '' 415 5 430 26
-$notice.Width=$footer.ClientSize.Width-(px 427)
+$notice=widget ([Windows.Forms.LinkLabel]::new()) $footer '' 498 5 347 26
+$notice.Width=$footer.ClientSize.Width-(px 510)
 $notice.Anchor='Top,Left,Right'
 $notice.TextAlign='MiddleLeft'
 $notice.AutoEllipsis=$true
@@ -2225,14 +2537,15 @@ function showScene {
     $outdated=$scene.blocked -or $scene.offline -or $scene.level -eq 2
     $apply.Enabled=!$outdated -and !$scene.busy -and $payload.rows.Count -gt 0 -and !$scene.conflicts.Count -and ($choice.SelectedIndex -ne 0 -or $null -ne $payload.profiles[0].doc)
     $sync.Enabled=!$scene.busy -and !$scene.offline
-    $badge.Font=if($outdated){$warningFont}else{$form.Font}
-    $badge.ForeColor=if($outdated){[Drawing.Color]::FromArgb(177,77,0)}else{[Drawing.Color]::DarkGreen}
-    $badge.Text=if($scene.offline){'Editor deconectat. Relansa\u021bi comanda \u00een BAZIS.'}elseif($outdated){'Scena a fost modificat\u0103. Sincroniza\u021bi editorul.'}elseif($scene.busy){'Se verific\u0103 scena\u2026'}else{'Editor sincronizat cu scena.'}
+    $badge.Font=if($outdated -or $scene.level -eq 1 -or $scene.conflicts.Count){$warningFont}else{$form.Font}
+    $badge.ForeColor=if($outdated -or $scene.level -eq 1 -or $scene.conflicts.Count){[Drawing.Color]::FromArgb(177,77,0)}else{[Drawing.Color]::DarkGreen}
+    $badge.Text=if($scene.offline){'Comanda BAZIS a fost oprit\u0103. Aplicarea este blocat\u0103.'}elseif($outdated){'Scena a fost modificat\u0103. Sincroniza\u021bi editorul.'}elseif($scene.busy){'Se verific\u0103 scena\u2026'}elseif($scene.conflicts.Count){'Conflicte: reverifica\u021bi defini\u021biile indicate.'}elseif($scene.level -eq 1){'Selec\u021bia s-a schimbat. Actualiza\u021bi domeniul analizat.'}else{'Editor sincronizat cu scena.'}
     $notice.Text=if($scene.offline){'Edit\u0103rile sunt p\u0103strate. Reconecta\u021bi pentru sincronizare.'}elseif($scene.conflicts.Count){'Conflicte: '+$scene.conflicts.Count+' \u00b7 clic pentru detalii \u0219i confirmare'}elseif($scene.level -eq 1){'Selec\u021bie schimbat\u0103. Sincroniza\u021bi pentru noul domeniu.'}else{$scene.message}
     if($scene.level -eq 1 -or $admin.busy){$apply.Enabled=$false}
 }
 function sendScene($action,$key,$result){
     if($scene.offline -or $scene.busy -or $admin.busy){return}
+    if($action -eq 'apply' -and ($scene.blocked -or $scene.conflicts.Count -or $scene.level -ne 0)){return}
     if($action -eq 'sync' -and $admin.dirty){noteP 'Salva\u021bi sau abandona\u021bi mai \u00eent\u00e2i modific\u0103rile profilului.';return}
     if($action -eq 'apply' -and !$apply.Enabled){return}
     if($action -ne 'highlight'){finishInput}
@@ -2263,7 +2576,7 @@ function replaceInventory($res){
         }
     }
     if($res.missingProfile){$conflicts.Add('Profil indisponibil. Alege\u021bi un profil valid \u00een editor.')}
-    if($conflicts.Count){$scene.conflicts+=$conflicts.ToArray()}
+    if($conflicts.Count){$scene.conflicts+=@($conflicts.ToArray()|Where-Object {$_ -notin $scene.conflicts})}
     $state.rebuilding=$true
     try{
         $grid.CurrentCell=$null
@@ -2377,6 +2690,10 @@ try {
     $sceneTimer.Dispose()
     $warningFont.Dispose()
     $timerP.Dispose()
+    $warningFontP.Dispose()
+    $baseBlurb.Font.Dispose()
+    $pages.Dispose()
+    if(!$baseP.IsDisposed){$baseP.Dispose()}
     $checks.Dispose()
     $watch.Dispose()
     $timer.Dispose()
@@ -2547,6 +2864,7 @@ if([IO.Directory]::Exists($job)){
         // trusted form source in memory; no helper executable or script file.
         var program=gridProgram;
         if (program.length+exe.length>31900){
+            program=program.replace(/^[ \t]+/gm,'');
             var packed=require('zlib').deflateRawSync(Bytes.from(program,'utf8')).toString('base64');
             program="$z=[IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"+packed+"')),[IO.Compression.CompressionMode]::Decompress);"+
                 "try{$reader=[IO.StreamReader]::new($z,[Text.Encoding]::UTF8);. ([ScriptBlock]::Create($reader.ReadToEnd()))}finally{$z.Dispose()}";
@@ -2674,7 +2992,7 @@ if([IO.Directory]::Exists($job)){
                     fs.renameSync(adminOut+'.part',adminOut);
                     fs.unlinkSync(adminIn);
                 }
-                if (ready && !exited && fs.existsSync(check) && !fs.existsSync(checked) && !fs.existsSync(answer)) {
+                if (ready && !exited && !fs.existsSync(sceneIn) && !fs.existsSync(sceneOut) && fs.existsSync(check) && !fs.existsSync(checked) && !fs.existsSync(answer)) {
                     var batch=JSON.parse(fs.readFileSync(check,'utf8').replace(/^\uFEFF/,''));
                     var results=previewBatch(lookup,batch);
                     results.forEach(function(item,i){item.rev=batch[i].rev;});
@@ -2903,7 +3221,8 @@ if([IO.Directory]::Exists($job)){
             var active=profiles.findIndex(function(p){return p.name===profileName;});
             view.profile=active<0?0:active;
             invalid=false;
-            return {inventory:view,conflicts:changed,clear:!!clear,missingProfile:active<0};
+            return {inventory:view,conflicts:Array.from(new Set(changed)),clear:!!clear,missingProfile:active<0,
+                message:'Inventar actualizat: '+fresh.rows.length+' pozi\u021bii. Edit\u0103rile compatibile sunt p\u0103strate.'};
         }
         function restoreSelection(ids){
             var targets=JSON.parse(ids).map(function(uid){return data.members.get(uid);});
@@ -2988,17 +3307,8 @@ if([IO.Directory]::Exists($job)){
             var payload=gridData(data);
             if(!data.byKey) data.byKey=new Map();
             var session=sceneSession(data,payload,monitor(model));
-            // Get3DObject reads the object under the cursor during a native Click.
-            // Do not install any keyboard hooks or intercept camera motion.
-            if(typeof Action.Get3DObject==='function' && typeof Model.UnSelectAll==='function'){
-                Action.OnClick=function(){
-                    if(ended || Model!==model)return;
-                    try{
-                        var hit=Action.Get3DObject();
-                        if(hit && hit.UID!=null && hit.Visible!==false) hit.Selected=!hit.Selected;
-                    }catch(_){}
-                };
-            }
+            // No mouse or keyboard handler: native navigation and selection
+            // belong to the host. The dialog cannot own a BAZIS command.
             function open() {
                 release=dialog(payload,function(error,reply) {
                     release=null;
