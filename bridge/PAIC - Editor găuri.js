@@ -100,17 +100,25 @@
 
     // One profile snapshot per action. No fallback to a different workstation's profile.
     function readProfile() {
-        var fs=require('fs'), path=require('path'), file=process.env.PAIC_EG_PROFILE;
-        if (!file) {
-            var root=typeof __dirname==='string' && path.isAbsolute(__dirname) && __dirname ||
-                (typeof __filename==='string' && path.isAbsolute(__filename) && path.dirname(__filename));
-            if (root) file=path.join(root,'PAIC-EG-NUMINA.json');
+        var name='PAIC-EG-NUMINA.json', raw;
+        // BAZIS resolves this name relative to the running script, even when
+        // the embedded Node host has no CommonJS filename for the command.
+        if (typeof system!=='undefined' && system && typeof system.readTextFile==='function' &&
+            (typeof system.fileExists!=='function' || system.fileExists(name))) {
+            var content=system.readTextFile(name);
+            if (content!=null) raw=String(content);
         }
-        if (!file || !path.isAbsolute(file) || (path.sep==='\\' && !/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/?\.][^\\/]*[\\/][^\\/]+[\\/])/i.test(file)) || !fs.existsSync(file))
-            throw Error('Profil NUMINA lipsa. Instalati PAIC-EG-NUMINA.json langa editor sau definiti PAIC_EG_PROFILE cu calea absoluta.');
-        var stat=fs.statSync(file);
-        if (!stat.isFile() || stat.size>65536) throw Error('Profil NUMINA prea mare.');
-        var raw=fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'');
+        if (raw===undefined) {
+            var fs=require('fs'), path=require('path');
+            var root=typeof __filename==='string' && path.isAbsolute(__filename) && path.dirname(__filename) ||
+                (typeof __dirname==='string' && path.isAbsolute(__dirname) && __dirname);
+            if (!root || !fs.existsSync(path.join(root,name)))
+                throw Error('Profil NUMINA lips\u0103. Verific\u0103 '+name+' \u00een folderul comenzii BAZIS.');
+            var file=path.join(root,name), stat=fs.statSync(file);
+            if (!stat.isFile() || stat.size>65536) throw Error('Fi\u0219ier de profil invalid sau prea mare.');
+            raw=fs.readFileSync(file,'utf8');
+        }
+        raw=raw.replace(/^\uFEFF/,'');
         if (raw.length>65536) throw Error('Profil prea mare la citire.');
         if (raw.indexOf('\ufffd')!==-1) throw Error('Profilul trebuie salvat UTF-8.');
         // Validate JSON syntax first, then reject duplicate (even escaped) names at each level.
